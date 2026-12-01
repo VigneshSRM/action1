@@ -1,0 +1,195 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "action1-agent-skills",
+  "version": "1.0.0",
+  "description": "Agentic skill modules for the Action1 REST API (v3.0). Every module is driven by the single config.json at the repository root.",
+  "api": {
+    "spec": "https://app.na-2.action1.com/apidocs/",
+    "openapiVersion": "OAS 3.1",
+    "info": { "title": "Action1 API", "version": "3.1.0" },
+    "pathVersion": "3.0"
+  },
+  "configFile": "./config.json",
+  "configSchema": "./config.schema.json",
+  "entrySkill": "skills/action1-core/SKILL.md",
+  "client": {
+    "python": "./lib/action1_client.py",
+    "node": "./lib/action1-client.mjs",
+    "cli": "./scripts/action1.py"
+  },
+  "conventions": {
+    "orgScoped": "Most collections are scoped by {orgId}; take it from config.defaults.orgId unless the operator names an organization.",
+    "paging": "page (0-based) + pageSize; use the paginate helpers rather than assuming a page count.",
+    "envelope": "List responses are wrapped objects; use rows() from the client instead of hardcoding .items.",
+    "confirmation": "Any POST/PATCH/DELETE must be confirmed with the operator first."
+  },
+  "modules": [
+    {
+      "id": "core",
+      "skill": "skills/action1-core/SKILL.md",
+      "title": "Core: auth, config, conventions",
+      "configKey": "modules.core",
+      "risk": "none",
+      "triggers": ["action1", "api key", "client id", "client secret", "region", "pagination", "config"],
+      "endpoints": ["POST /oauth2/token", "GET /me", "GET /enterprise", "GET /organizations", "GET /search/{orgId}"]
+    },
+    {
+      "id": "endpoints",
+      "skill": "skills/action1-endpoints/SKILL.md",
+      "reference": "skills/action1-endpoints/reference/endpoints.md",
+      "title": "Endpoint inventory, groups, remote sessions, deployers",
+      "configKey": "modules.endpoints",
+      "risk": "medium",
+      "triggers": ["endpoint", "device", "asset", "group", "online status", "remote session", "deployer", "agent"],
+      "endpoints": [
+        "GET /endpoints/status/{orgId}",
+        "GET /endpoints/managed/{orgId}",
+        "GET /endpoints/groups/{orgId}",
+        "POST /endpoints/managed/{orgId}/{endpointId}/remote-sessions"
+      ]
+    },
+    {
+      "id": "patching",
+      "skill": "skills/action1-patching/SKILL.md",
+      "reference": "skills/action1-patching/reference/endpoints.md",
+      "title": "Missing updates, approvals, patch automation",
+      "configKey": "modules.patching",
+      "risk": "high",
+      "triggers": ["patch", "update", "missing update", "approve", "approval", "deploy patch", "remediate", "ring"],
+      "endpoints": [
+        "GET /updates/{orgId}",
+        "GET /endpoints/managed/{orgId}/{endpointId}/missing-updates",
+        "POST /updates/{orgId}/approvals"
+      ]
+    },
+    {
+      "id": "vulnerabilities",
+      "skill": "skills/action1-vulnerabilities/SKILL.md",
+      "reference": "skills/action1-vulnerabilities/reference/endpoints.md",
+      "title": "CVE exposure and compensating controls",
+      "configKey": "modules.vulnerabilities",
+      "risk": "medium",
+      "triggers": ["cve", "vulnerability", "severity", "cvss", "remediation", "compensating control"],
+      "endpoints": [
+        "GET /vulnerabilities/{orgId}",
+        "GET /vulnerabilities/{orgId}/{cveId}/endpoints",
+        "POST /vulnerabilities/{orgId}/{cveId}/remediations"
+      ]
+    },
+    {
+      "id": "automations",
+      "skill": "skills/action1-automations/SKILL.md",
+      "reference": "skills/action1-automations/reference/endpoints.md",
+      "title": "Schedules, instances, action templates, script runs",
+      "configKey": "modules.automations",
+      "risk": "high",
+      "triggers": ["automation", "schedule", "run script", "policy", "deploy", "instance", "action template"],
+      "endpoints": [
+        "GET /automations/schedules/{orgId}",
+        "POST /automations/instances/{orgId}",
+        "GET /automations/action-templates"
+      ]
+    },
+    {
+      "id": "reporting",
+      "skill": "skills/action1-reporting/SKILL.md",
+      "reference": "skills/action1-reporting/reference/endpoints.md",
+      "title": "Report definitions, report data, exports, subscriptions",
+      "configKey": "modules.reporting",
+      "risk": "medium",
+      "triggers": ["report", "export", "csv", "requery", "drilldown", "subscription", "email report"],
+      "endpoints": [
+        "GET /reports/all",
+        "GET /reportdata/{orgId}/{reportId}/data",
+        "POST /reportdata/{orgId}/{reportId}/requery"
+      ]
+    },
+    {
+      "id": "inventory",
+      "skill": "skills/action1-inventory/SKILL.md",
+      "title": "Installed software inventory",
+      "configKey": "modules.inventory",
+      "risk": "medium",
+      "triggers": ["installed software", "inventory", "license", "what is installed", "app inventory"],
+      "endpoints": [
+        "GET /installed-software/{orgId}/data",
+        "GET /installed-software/{orgId}/data/{endpointId}",
+        "POST /installed-software/{orgId}/requery"
+      ]
+    },
+    {
+      "id": "software-repository",
+      "skill": "skills/action1-software-repository/SKILL.md",
+      "reference": "skills/action1-software-repository/reference/endpoints.md",
+      "title": "Private packages, versions, chunked uploads",
+      "configKey": "modules.softwareRepository",
+      "risk": "high",
+      "triggers": ["software package", "software repository", "msi", "exe", "installer", "upload", "version"],
+      "endpoints": [
+        "GET /software-repository/{orgId}",
+        "POST /software-repository/{orgId}/{packageId}/versions",
+        "POST /software-repository/{orgId}/{packageId}/versions/{versionId}/upload"
+      ]
+    },
+    {
+      "id": "scripts-and-data-sources",
+      "skill": "skills/action1-scripts-and-datasources/SKILL.md",
+      "title": "Script library, data sources, advanced settings",
+      "configKey": "modules.scriptsAndDataSources",
+      "risk": "high",
+      "triggers": ["script library", "data source", "powershell", "cmd", "advanced setting", "custom script"],
+      "endpoints": [
+        "GET /scripts/all",
+        "POST /data-sources/all",
+        "GET /settings/all"
+      ]
+    },
+    {
+      "id": "access-control",
+      "skill": "skills/action1-access-control/SKILL.md",
+      "title": "Users, roles, permissions, enterprise and organizations",
+      "configKey": "modules.accessControl",
+      "risk": "high",
+      "triggers": ["user", "role", "rbac", "permission", "organization", "enterprise", "sso", "mfa"],
+      "endpoints": [
+        "GET /users",
+        "GET /roles",
+        "GET /permissions",
+        "GET /organizations"
+      ]
+    },
+    {
+      "id": "audit",
+      "skill": "skills/action1-audit/SKILL.md",
+      "title": "Audit trail",
+      "configKey": "modules.audit",
+      "risk": "none",
+      "triggers": ["audit", "who changed", "activity log", "compliance", "export audit"],
+      "endpoints": [
+        "GET /audit/events",
+        "GET /audit/events/{id}",
+        "GET /audit/export",
+        "GET /logs/{orgId}"
+      ]
+    },
+    {
+      "id": "subscription",
+      "skill": "skills/action1-subscription/SKILL.md",
+      "title": "Licensing and usage statistics",
+      "configKey": "modules.subscription",
+      "risk": "low",
+      "triggers": ["license", "licence", "trial", "usage", "seat count", "quote", "billing"],
+      "endpoints": [
+        "GET /subscription/enterprise",
+        "GET /subscription/usage/enterprise",
+        "GET /subscription/usage/organizations"
+      ]
+    }
+  ],
+  "crossCutting": [
+    "Always read config.json first; never hardcode a base URL or org id in a skill call.",
+    "Use lib/action1_client.py (or the .mjs client) instead of raw HTTP so guardrails apply.",
+    "Treat every write as an operator decision: describe the change, then wait for a yes.",
+    "Report counts and ids from live API responses only — never invent endpoint or package ids."
+  ]
+}

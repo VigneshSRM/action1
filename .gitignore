@@ -1,0 +1,27 @@
+# Credentials and token caches — never commit these
+config.local.json
+.cache/
+*.token
+.env
+.env.*
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv*/
+.pytest_cache/
+
+# Node
+node_modules/
+.next/
+dist/
+out/
+.turbo/
+.vercel/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
