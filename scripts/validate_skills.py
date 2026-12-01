@@ -24,6 +24,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -269,12 +270,13 @@ def check_chains(config: dict) -> None:
             warn(f"agent '{agent_id}' is not used by any chain (routing-only agent)")
 
 
-def check_files() -> None:
+def check_files(config: dict) -> None:
     for rel in (
         "lib/action1_client.py",
         "lib/action1-client.mjs",
         "scripts/action1.py",
         "scripts/run_chain.py",
+        "scripts/build_skill.py",
         "config.schema.json",
         "skills/manifest.json",
         "AGENTS.md",
@@ -294,6 +296,43 @@ def check_files() -> None:
             warn("manifest: skill.entry should be true — there is only one skill")
         if len(manifest.get("agents", [])) != len(manifest.get("chains", [])) and not manifest.get("agents"):
             error("manifest: no agents listed")
+
+    dist_skill = os.path.join(ROOT, "dist", "action1", "SKILL.md")
+    if not os.path.exists(dist_skill):
+        error("dist/action1/SKILL.md is missing — run `python scripts/build_skill.py`")
+    else:
+        result = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "scripts", "build_skill.py"), "--check"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        if result.returncode != 0:
+            error("dist/ is stale — run `python scripts/build_skill.py` (single-file skill drifted)")
+        with open(dist_skill, "r", encoding="utf-8") as handle:
+            dist_text = handle.read()
+        if not dist_text.startswith("---"):
+            error("dist/action1/SKILL.md has no frontmatter")
+        if "name: action1" not in dist_text.split("---")[1]:
+            error("dist/action1/SKILL.md frontmatter is not name: action1")
+        if "../../" in dist_text:
+            error("dist/action1/SKILL.md must be self-contained (found ../../ links)")
+        for chain_id in config.get("chains") or {}:
+            if f"`{chain_id}`" not in dist_text:
+                error(f"dist skill is missing chain '{chain_id}'")
+        for agent_id in config.get("agents") or {}:
+            if f"`{agent_id}`" not in dist_text:
+                error(f"dist skill is missing agent '{agent_id}'")
+
+    cleanup = os.path.join(ROOT, "dist", "CLEANUP.md")
+    if os.path.exists(cleanup):
+        with open(cleanup, "r", encoding="utf-8") as handle:
+            cleanup_text = handle.read()
+        for legacy in ("action1-core", "action1-patching", "action1-subscription"):
+            if legacy not in cleanup_text:
+                error(f"dist/CLEANUP.md does not list superseded skill '{legacy}'")
+    else:
+        error("dist/CLEANUP.md is missing — it lists the superseded skills to delete")
 
     ignore_path = os.path.join(ROOT, ".gitignore")
     if os.path.exists(ignore_path):
@@ -315,7 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         check_single_skill(config)
         check_agents(config)
         check_chains(config)
-    check_files()
+    check_files(config)
 
     try:
         from lib.action1_client import Action1Client
@@ -338,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     for message in warnings:
         print(f"  WARNING {message}")
     if not errors and not warnings:
-        print("  OK      config, skill, agents, chains, runner, docs all consistent")
+        print("  OK      config, skill, agents, chains, runner, dist, docs all consistent")
     return 1 if failed else 0
 
 

@@ -140,6 +140,42 @@ Precedence for values: **environment → `config.local.json` → `config.json`**
 For Vercel, set those as project env vars; `lib/action1-client.mjs` reads the same
 `config.json`.
 
+## Publishing to a Skills UI (one import, then delete the old drafts)
+
+The repo layout is one skill + agents + chains on disk. Platforms that import a
+**single** skill get a compiled one — self-contained, no links to repo files:
+
+```bash
+python scripts/build_skill.py          # -> dist/action1/SKILL.md  (453 lines, ~2.9k words)
+python scripts/build_skill.py --check  # CI: fail if the published skill drifted
+```
+
+`dist/action1/SKILL.md` inlines the routing table, all seven chain playbooks (steps,
+goals, API calls, WRITE markers), eleven agent cards (owns / key endpoints / never), the
+handoff contract and the guardrails. It is only ever `name: action1` — never an
+`action1-*` name.
+
+### Cleaning up after a multi-skill deployment
+
+If twelve `action1-*` skills were already created (they show as *Draft* in
+**Customize → Skills**), delete all twelve and import the one. See
+[`dist/CLEANUP.md`](./dist/CLEANUP.md) for the list and the reason: every one of those
+drafts shares the `action1-` prefix, so a similarity-based router can quietly load a
+fragment of the old design instead of the real skill.
+
+Nothing is lost — each old skill's content became an agent card inside the single
+skill, and its full brief is still in `agents/`.
+
+### Two deployments, one source
+
+| Deployment | Artifact | Entry point |
+|---|---|---|
+| Skills UI / single document | `dist/action1/SKILL.md` | upload as skill `action1` |
+| Repo / CI / local | `skills/action1/SKILL.md` + `agents/` + `config.json` | `scripts/run_chain.py` |
+
+Both are generated from the same `config.json` and `agents/*.agent.md`, and
+`validate_skills.py` fails if `dist/` drifts from source.
+
 ## Adding a chain (no code)
 
 1. Add an entry under `chains` in `config.json` — steps, agents, goals, calls.
@@ -167,7 +203,9 @@ No new skill file is ever created. That is the point.
 | `docs/api-reference.md` | full endpoint catalogue from the published spec |
 | `docs/reference/` | deep payload notes for the six heavy agents |
 | `AGENTS.md` | agent entry point: load order, chain table, task loop, safety rails |
-| `tests/` | mock Action1 server + 39 offline tests |
+| `dist/action1/SKILL.md` | **the importable single-file skill** (built, verified current) |
+| `dist/CLEANUP.md` | the 12 superseded skills to delete from a Skills UI |
+| `tests/` | mock Action1 server + 47 offline tests |
 
 ## Guardrails
 
@@ -182,15 +220,16 @@ No new skill file is ever created. That is the point.
 ## Testing
 
 ```bash
-python -m unittest tests.test_client -v     # 39 tests, fully offline
+python -m unittest tests.test_client -v     # 47 tests, fully offline
 python scripts/validate_skills.py
 python tests/mock_action1.py --port 8765    # poke the mock by hand
 ```
 
 The suite covers auth/token caching, paging, envelope discovery, every guardrail, the CLI,
-and the chain engine: read-only chains run to completion, write chains stop for
-confirmation (exit `3`), read-only mode refuses them (exit `4`), dry-run plans without
-credentials, and a forward `dependsOn` is rejected.
+the chain engine (read-only chains run to completion, write chains stop for confirmation
+at exit `3`, read-only mode refuses them at exit `4`, dry-run plans without credentials,
+forward `dependsOn` rejected), and the compiled single-file skill (deterministic build,
+self-contained, covers every chain and agent, platform-friendly size).
 
 ## License
 

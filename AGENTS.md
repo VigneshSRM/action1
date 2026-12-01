@@ -1,7 +1,8 @@
 # AGENTS.md — how an agent should use this repository
 
-There is **one skill**: [`skills/action1/SKILL.md`](./skills/action1/SKILL.md). Load it
-first and only it. Everything else — eleven sub-agents and seven chains — is *called*
+There is **one skill**: [`skills/action1/SKILL.md`](./skills/action1/SKILL.md) in this
+repo, and its compiled twin [`dist/action1/SKILL.md`](./dist/action1/SKILL.md) for
+platforms that import a single document. Load one of them first and only it. Everything else — eleven sub-agents and seven chains — is *called*
 by it. Never open an `agents/*.agent.md` file on your own initiative; you open the one
 the current chain step names.
 
@@ -92,9 +93,12 @@ recommend, and hand the operator the exact request to run.
 ## 6. Self-checks
 
 ```bash
-python scripts/validate_skills.py        # 1 skill, 11 agents, 7 chains, config, secrets
-python -m unittest tests.test_client -v  # 39 offline tests incl. the chain engine
+python scripts/validate_skills.py        # 1 skill, 11 agents, 7 chains, dist, secrets
+python -m unittest tests.test_client -v  # 47 offline tests incl. the chain engine
+python scripts/build_skill.py --check    # the published single-file skill is current
 ```
 
 A failing validator means the topology is inconsistent — fix the repo before running
-chains, or you may route to an agent that no longer exists.
+chains, or you may route to an agent that no longer exists. If `dist/` is stale, run
+`python scripts/build_skill.py`: a published skill that disagrees with `config.json` will
+invent chains that do not exist.

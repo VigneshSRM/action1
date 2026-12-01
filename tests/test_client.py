@@ -447,5 +447,90 @@ class TestPackage(unittest.TestCase):
         self.assertIn("1 skill, 11 agents, 7 chains", result.stdout)
 
 
+class TestDistSkill(unittest.TestCase):
+    """The single-file artifact that gets uploaded to a Skills UI."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "build_skill", os.path.join(ROOT, "scripts", "build_skill.py")
+        )
+        cls.builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.builder)
+        cls.skill_path = os.path.join(ROOT, "dist", "action1", "SKILL.md")
+        cls.cleanup_path = os.path.join(ROOT, "dist", "CLEANUP.md")
+        with open(cls.skill_path, encoding="utf-8") as handle:
+            cls.skill = handle.read()
+        with open(cls.cleanup_path, encoding="utf-8") as handle:
+            cls.cleanup = handle.read()
+
+    def test_dist_is_not_stale(self):
+        result = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "scripts", "build_skill.py"), "--check"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_build_is_deterministic(self):
+        first = self.builder.build()
+        second = self.builder.build()
+        self.assertEqual(first, second, "build must be reproducible")
+        self.assertEqual(first, self.skill)
+
+    def test_frontmatter_is_the_unprefixed_router_name(self):
+        self.assertTrue(self.skill.startswith("---"))
+        head = self.skill.split("---")[1]
+        self.assertIn("name: action1", head)
+        self.assertIn("description:", head)
+        self.assertIn("license:", head)
+        name = [l for l in head.splitlines() if l.startswith("name:")][0].split(":", 1)[1].strip()
+        self.assertEqual(name, "action1", "the uploaded skill must not use an action1-* name")
+
+    def test_skill_is_self_contained(self):
+        self.assertNotIn("../../", self.skill)
+        for marker in ("](agents/", "](../", "](skills/", "](docs/"):
+            self.assertNotIn(marker, self.skill, f"single-file skill links out via {marker}")
+        for phrase in ("skills/action1/SKILL.md", "run_chain.py"):
+            self.assertNotIn(phrase, self.skill.split("## 1.")[0] + self.skill.split("## 9.")[-1])
+
+    def test_skill_covers_every_chain_and_agent(self):
+        with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as handle:
+            config = json.load(handle)
+        for chain_id in config["chains"]:
+            self.assertIn(f"`{chain_id}`", self.skill, f"missing chain {chain_id}")
+            self.assertIn(config["chains"][chain_id]["title"], self.skill)
+        for agent_id in config["agents"]:
+            self.assertIn(f"`{agent_id}`", self.skill, f"missing agent {agent_id}")
+        # every chain step's API call is listed in its playbook
+        for chain in config["chains"].values():
+            for step in chain["steps"]:
+                for call in step["calls"]:
+                    self.assertIn(call["path"], self.skill)
+
+    def test_skill_size_is_platform_friendly(self):
+        lines = self.skill.count("\n")
+        words = len(self.skill.split())
+        self.assertGreater(lines, 200, "suspiciously truncated skill")
+        self.assertLess(lines, 700, "platforms truncate long skills")
+        self.assertLess(words, 6000)
+
+    def test_write_steps_are_marked_for_confirmation(self):
+        self.assertIn("[WRITE]", self.skill)
+        self.assertIn("get an explicit yes", self.skill)
+
+    def test_cleanup_lists_all_superseded_skills(self):
+        self.assertEqual(len(self.builder.SUPERSEDED), 12)
+        for legacy in self.builder.SUPERSEDED:
+            self.assertIn(f"`{legacy}`", self.cleanup)
+        self.assertIn("delete", self.cleanup)
+        self.assertIn("action1/SKILL.md", self.cleanup)
+        for legacy in self.builder.SUPERSEDED:
+            self.assertNotIn(f"name: {legacy}", self.skill, "dist skill must not resurrect old names")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
