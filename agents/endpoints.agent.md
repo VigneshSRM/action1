@@ -1,17 +1,66 @@
----
-name: action1-endpoints
-description: Work with Action1 managed endpoints. Use it to list or search devices, check online/agent status, read a single endpoint, rename or comment endpoints, move endpoints between organizations, delete endpoints, manage endpoint groups (static and filter-based), list missing updates for one device, start or inspect remote desktop sessions, and inspect Deployers and Agent Deployment settings.
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  section: Endpoints
+# Agent: Endpoints
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `endpoints` |
+| **Risk** | medium |
+| **Chains that call it** | `health-check`, `patch-rollout`, `cve-response`, `new-client-onboard` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | [`docs/reference/endpoints.md`](../../docs/reference/endpoints.md) — read only when a payload detail matters |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `orgId` | Organization scope. Defaults to `config.defaults.orgId`. |
+| `goal` | One sentence describing what the caller wants, e.g. "find windows missing critical patches". |
+| `targetGroup` | Optional group name/id to resolve before handing off. |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "endpoints",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.endpoints` | Endpoint rows (id, name, status, os, lastSeen) for the scope. |
+| `handoff.groupIds` | Group ids that resolve to the requested scope — what automations should target. |
+| `handoff.onlineCount` | Online/total as integers, plus `staleCount` for devices with old `lastSeen`. |
+| `handoff.orgId` | The resolved org id, echoed for the next agent. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Endpoints
-
-Prerequisite: read `skills/action1-core/SKILL.md` and use `config.json` for
-`defaults.orgId`. Never hardcode an org id.
+The router has already resolved `config.json` → `defaults.orgId`. Never hardcode an
+org id, and never re-authenticate by hand.
 
 ## Fast answers
 
@@ -123,7 +172,7 @@ high-impact write and confirm the discovery scope first.
 1. Look for an existing filter group that already matches; reuse beats creating.
 2. Otherwise `POST /endpoints/groups/{orgId}` with a name and filter, then verify
    `GET .../contents` returns the expected members before anything is scheduled.
-3. Only then hand off to `action1-automations` to schedule against the group.
+3. Only then hand off to ``automations` agent` to schedule against the group.
 
 ### "Merge two orgs' endpoints"
 
@@ -136,7 +185,7 @@ not copy. Confirm the destination org id explicitly and report both orgs by name
   `POST …/remote-sessions`, `POST …/groups`, `PATCH`/`DELETE` on groups, and the
   Agent Deployment settings. All need confirmation.
 - Deleting a group does not delete its endpoints, but it does break any automation
-  scoped to that group — check `action1-automations` before deleting.
+  scoped to that group — check ``automations` agent` before deleting.
 - Never report an endpoint id you did not receive from the API.
 
-Deep parameter notes: `reference/endpoints.md`.
+Deep parameter notes (read on demand): `docs/reference/endpoints.md`.

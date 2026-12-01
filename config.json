@@ -4,7 +4,7 @@
     "baseUrl": "https://app.na-2.action1.com/api/3.0",
     "timeoutMs": 30000,
     "maxRetries": 3,
-    "userAgent": "action1-agent-skills/1.0"
+    "userAgent": "action1-agent-skills/2.0"
   },
   "auth": {
     "type": "oauth2_client_credentials",
@@ -20,19 +20,504 @@
     "pageSize": 100,
     "timeoutSeconds": 60
   },
-  "modules": {
-    "core": true,
-    "endpoints": true,
-    "patching": true,
-    "vulnerabilities": true,
-    "automations": true,
-    "reporting": true,
-    "inventory": true,
-    "softwareRepository": true,
-    "scriptsAndDataSources": true,
-    "accessControl": true,
-    "audit": true,
-    "subscription": true
+  "orchestrator": {
+    "skill": "skills/action1/SKILL.md",
+    "runner": "scripts/run_chain.py",
+    "onMissingDependency": "stop",
+    "maxSteps": 20,
+    "defaultChain": "health-check"
+  },
+  "agents": {
+    "endpoints": {
+      "file": "agents/endpoints.agent.md",
+      "risk": "medium",
+      "owns": "devices, endpoint groups, remote sessions, deployers"
+    },
+    "patching": {
+      "file": "agents/patching.agent.md",
+      "risk": "high",
+      "owns": "missing updates, approvals, deploy-update payloads"
+    },
+    "vulnerabilities": {
+      "file": "agents/vulnerabilities.agent.md",
+      "risk": "medium",
+      "owns": "CVE exposure, compensating controls"
+    },
+    "automations": {
+      "file": "agents/automations.agent.md",
+      "risk": "high",
+      "owns": "schedules, instances, action templates"
+    },
+    "reporting": {
+      "file": "agents/reporting.agent.md",
+      "risk": "medium",
+      "owns": "report definitions, report data, exports, subscriptions"
+    },
+    "inventory": {
+      "file": "agents/inventory.agent.md",
+      "risk": "medium",
+      "owns": "installed software inventory"
+    },
+    "software-repository": {
+      "file": "agents/software-repository.agent.md",
+      "risk": "high",
+      "owns": "private packages, versions, uploads"
+    },
+    "scripts-and-datasources": {
+      "file": "agents/scripts-and-datasources.agent.md",
+      "risk": "high",
+      "owns": "script library, data sources, advanced settings"
+    },
+    "access-control": {
+      "file": "agents/access-control.agent.md",
+      "risk": "high",
+      "owns": "users, roles, organizations, enterprise"
+    },
+    "audit": {
+      "file": "agents/audit.agent.md",
+      "risk": "none",
+      "owns": "audit trail, diagnostic logs"
+    },
+    "subscription": {
+      "file": "agents/subscription.agent.md",
+      "risk": "low",
+      "owns": "licences, usage, trial, quotes"
+    }
+  },
+  "chains": {
+    "health-check": {
+      "title": "Fleet health brief",
+      "description": "One pass over the tenant: endpoint state, patch gap, CVE exposure, licence usage. Read-only, safe to run on a schedule.",
+      "risk": "read-only",
+      "triggers": ["health check", "how are we doing", "tenant summary", "fleet status", "weekly brief"],
+      "steps": [
+        {
+          "id": "fleet",
+          "agent": "endpoints",
+          "goal": "Summarise endpoint state: online/offline counts, OS mix, and the stale devices whose lastSeen is old.",
+          "mode": "read",
+          "calls": [
+            { "method": "GET", "path": "/endpoints/status/{orgId}", "save": "status" },
+            { "method": "GET", "path": "/endpoints/managed/{orgId}", "params": { "pageSize": 100 }, "save": "endpoints" }
+          ]
+        },
+        {
+          "id": "patch-gap",
+          "agent": "patching",
+          "goal": "Quantify the missing-update backlog: total, security/critical count, top packages, reboot exposure.",
+          "mode": "read",
+          "dependsOn": ["fleet"],
+          "calls": [
+            { "method": "GET", "path": "/updates/{orgId}", "params": { "pageSize": 200 }, "save": "updates" }
+          ]
+        },
+        {
+          "id": "exposure",
+          "agent": "vulnerabilities",
+          "goal": "Rank CVE exposure by severity and attack vector; flag anything with an available fix.",
+          "mode": "read",
+          "dependsOn": ["fleet"],
+          "calls": [
+            { "method": "GET", "path": "/vulnerabilities/{orgId}", "params": { "pageSize": 100 }, "save": "vulnerabilities" }
+          ]
+        },
+        {
+          "id": "licence",
+          "agent": "subscription",
+          "goal": "Report licensed vs used vs peak seats and the remaining headroom.",
+          "mode": "read",
+          "dependsOn": ["fleet"],
+          "calls": [
+            { "method": "GET", "path": "/subscription/usage/enterprise", "save": "usage" }
+          ]
+        }
+      ]
+    },
+    "patch-rollout": {
+      "title": "Patch rollout (ring 1 draft)",
+      "description": "Resolve the target group, quantify the backlog, create a DISABLED draft schedule, then pull the audit trail. Nothing deploys until an operator enables and runs it.",
+      "risk": "gated-write",
+      "triggers": ["patch these machines", "rollout", "deploy updates", "patch ring", "remediate missing updates"],
+      "context": {
+        "groupId": "group id from endpoints agent, or GET /endpoints/groups/{orgId}",
+        "rebootPolicy": "allow | suppress | schedule — operator must choose"
+      },
+      "steps": [
+        {
+          "id": "scope",
+          "agent": "endpoints",
+          "goal": "Resolve the target group (or propose one), confirm its member count, and report which members are online.",
+          "mode": "read",
+          "calls": [
+            { "method": "GET", "path": "/endpoints/groups/{orgId}", "params": { "pageSize": 100 }, "save": "groups" }
+          ]
+        },
+        {
+          "id": "backlog",
+          "agent": "patching",
+          "goal": "Build the explicit package/version list for the scope and recommend a ring order plus reboot policy.",
+          "mode": "read",
+          "dependsOn": ["scope"],
+          "calls": [
+            { "method": "GET", "path": "/updates/{orgId}", "params": { "pageSize": 200 }, "save": "updates" }
+          ]
+        },
+        {
+          "id": "draft-schedule",
+          "agent": "automations",
+          "goal": "Create a DISABLED draft schedule named for the rollout, scoped to the group, with the reboot policy stated.",
+          "mode": "write",
+          "dependsOn": ["backlog", "scope"],
+          "needsConfirmation": true,
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/automations/schedules/{orgId}",
+              "body": {
+                "name": "Patch rollout (draft) - ring 1",
+                "enabled": false,
+                "actions": [
+                  {
+                    "type": "deployUpdate",
+                    "updates": "{steps.backlog.updates}",
+                    "reboot": { "type": "{context.rebootPolicy}" }
+                  }
+                ],
+                "scope": { "groupIds": ["{context.groupId}"] }
+              },
+              "save": "schedule"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "agent": "audit",
+          "goal": "Record what was created, by whom, and hand back the audit rows that prove it.",
+          "mode": "read",
+          "dependsOn": ["draft-schedule"],
+          "calls": [
+            { "method": "GET", "path": "/audit/events", "params": { "pageSize": 20 }, "save": "events" }
+          ]
+        }
+      ]
+    },
+    "cve-response": {
+      "title": "CVE response",
+      "description": "Triage a CVE, find who is exposed, determine whether a fix exists, then either plan a deploy or record a compensating control for audit.",
+      "risk": "gated-write",
+      "triggers": ["cve", "vulnerability", "exposed", "emergency patch", "compensating control"],
+      "context": {
+        "cveId": "CVE-YYYY-NNNNN",
+        "note": "compensating-control evidence when no fix exists"
+      },
+      "steps": [
+        {
+          "id": "triage",
+          "agent": "vulnerabilities",
+          "goal": "Rank the CVE: severity, CVSS, attack vector, exploit status, affected software in this org.",
+          "mode": "read",
+          "calls": [
+            { "method": "GET", "path": "/vulnerabilities/{orgId}", "params": { "pageSize": 100 }, "save": "vulnerabilities" }
+          ]
+        },
+        {
+          "id": "exposed",
+          "agent": "endpoints",
+          "goal": "List the exposed endpoints, split them by platform and online state.",
+          "mode": "read",
+          "dependsOn": ["triage"],
+          "calls": [
+            { "method": "GET", "path": "/endpoints/managed/{orgId}", "params": { "pageSize": 100 }, "save": "endpoints" }
+          ]
+        },
+        {
+          "id": "fix",
+          "agent": "patching",
+          "goal": "Decide fix vs mitigate: is there an approved, available update that resolves it, and on which endpoints?",
+          "mode": "read",
+          "dependsOn": ["triage"],
+          "calls": [
+            { "method": "GET", "path": "/updates/{orgId}", "params": { "pageSize": 200 }, "save": "updates" }
+          ]
+        },
+        {
+          "id": "control",
+          "agent": "vulnerabilities",
+          "goal": "Only when no fix exists: record one compensating control per mitigation with verifiable evidence.",
+          "mode": "write",
+          "dependsOn": ["fix", "triage"],
+          "needsConfirmation": true,
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/vulnerabilities/{orgId}/{context.cveId}/remediations",
+              "body": {
+                "status": "mitigated",
+                "notes": "{context.note}"
+              },
+              "save": "remediation"
+            }
+          ]
+        },
+        {
+          "id": "evidence",
+          "agent": "audit",
+          "goal": "Produce the exposure-and-response evidence trail for the window.",
+          "mode": "read",
+          "dependsOn": ["control"],
+          "calls": [
+            { "method": "GET", "path": "/audit/events", "params": { "pageSize": 50 }, "save": "events" }
+          ]
+        }
+      ]
+    },
+    "license-review": {
+      "title": "Licence and usage review",
+      "description": "Seats vs reality: licensed, used, peak, how many endpoints are actually live, and where the seats go.",
+      "risk": "read-only",
+      "triggers": ["licence", "license", "seats", "usage", "renewal", "cost review"],
+      "steps": [
+        {
+          "id": "seats",
+          "agent": "subscription",
+          "goal": "Report licensed, used, and peak seats with the date of the peak.",
+          "mode": "read",
+          "calls": [
+            { "method": "GET", "path": "/subscription/enterprise", "save": "licence" },
+            { "method": "GET", "path": "/subscription/usage/enterprise", "save": "usage" }
+          ]
+        },
+        {
+          "id": "reality",
+          "agent": "endpoints",
+          "goal": "How many managed endpoints are actually checking in, and which are dead weight for billing purposes?",
+          "mode": "read",
+          "dependsOn": ["seats"],
+          "calls": [
+            { "method": "GET", "path": "/endpoints/managed/{orgId}", "params": { "pageSize": 100 }, "save": "endpoints" }
+          ]
+        },
+        {
+          "id": "consumption",
+          "agent": "inventory",
+          "goal": "Top applications and the licence-relevant installs worth reviewing.",
+          "mode": "read",
+          "dependsOn": ["reality"],
+          "calls": [
+            { "method": "GET", "path": "/installed-software/{orgId}/data", "params": { "pageSize": 100 }, "save": "apps" }
+          ]
+        },
+        {
+          "id": "trend",
+          "agent": "reporting",
+          "goal": "Pull the patch statistics report as the standing operational trend for the review.",
+          "mode": "read",
+          "dependsOn": ["seats"],
+          "calls": [
+            { "method": "GET", "path": "/reportdata/{orgId}/weekly_patch_statistics/data", "save": "report" }
+          ]
+        }
+      ]
+    },
+    "new-client-onboard": {
+      "title": "New MSP client onboarding",
+      "description": "Create the client org, hand back the agent installer, pick baseline scripts, draft the baseline automation, and line up reporting.",
+      "risk": "gated-write",
+      "triggers": ["onboard client", "new organization", "new tenant", "msp onboarding", "baseline"],
+      "context": {
+        "clientName": "organization display name"
+      },
+      "steps": [
+        {
+          "id": "org",
+          "agent": "access-control",
+          "goal": "Confirm the client org does not already exist, then create it and echo the new orgId.",
+          "mode": "write",
+          "needsConfirmation": true,
+          "calls": [
+            { "method": "GET", "path": "/organizations", "save": "orgs" },
+            {
+              "method": "POST",
+              "path": "/organizations",
+              "body": { "name": "{context.clientName}" },
+              "save": "created"
+            }
+          ]
+        },
+        {
+          "id": "installer",
+          "agent": "endpoints",
+          "goal": "Return the agent installation URL for the new org and the Deployer requirement if discovery is needed.",
+          "mode": "read",
+          "dependsOn": ["org"],
+          "calls": [
+            { "method": "GET", "path": "/endpoints/agent-installation/{orgId}/windowsEXE", "save": "installer" }
+          ]
+        },
+        {
+          "id": "baseline",
+          "agent": "scripts-and-datasources",
+          "goal": "Pick the baseline scripts/data sources for a new client; create nothing custom unless the operator asked.",
+          "mode": "read",
+          "dependsOn": ["org"],
+          "calls": [
+            { "method": "GET", "path": "/scripts/all", "params": { "pageSize": 50 }, "save": "scripts" },
+            { "method": "GET", "path": "/data-sources/all", "params": { "pageSize": 50 }, "save": "dataSources" }
+          ]
+        },
+        {
+          "id": "automation",
+          "agent": "automations",
+          "goal": "Draft (disabled) the baseline schedule for the new org and state what it will do on first run.",
+          "mode": "write",
+          "dependsOn": ["baseline", "org"],
+          "needsConfirmation": true,
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/automations/schedules/{orgId}",
+              "body": {
+                "name": "Baseline - weekly patch + inventory",
+                "enabled": false,
+                "actions": [
+                  { "type": "deployUpdate", "reboot": { "type": "suppress" } }
+                ],
+                "scope": {}
+              },
+              "save": "schedule"
+            }
+          ]
+        },
+        {
+          "id": "reporting",
+          "agent": "reporting",
+          "goal": "Show which reports are available for the client and what a subscription would send.",
+          "mode": "read",
+          "dependsOn": ["org"],
+          "calls": [
+            { "method": "GET", "path": "/reports/all", "save": "reports" },
+            { "method": "GET", "path": "/me/report-subscriptions", "save": "subscriptions" }
+          ]
+        }
+      ]
+    },
+    "software-package-publish": {
+      "title": "Publish internal software",
+      "description": "Conflict-check, create the private package and version, deploy to a test group, then verify by inventory.",
+      "risk": "gated-write",
+      "triggers": ["publish software", "upload installer", "internal app", "package", "msi"],
+      "context": {
+        "packageName": "product name",
+        "vendor": "publisher",
+        "testGroupId": "group id used for the pilot deploy"
+      },
+      "steps": [
+        {
+          "id": "conflicts",
+          "agent": "software-repository",
+          "goal": "Check for matching conflicts first; if an existing package already claims this software, stop and propose reuse.",
+          "mode": "read",
+          "calls": [
+            { "method": "GET", "path": "/software-repository/{orgId}", "params": { "pageSize": 100 }, "save": "packages" },
+            { "method": "GET", "path": "/software-repository/{orgId}/match-conflicts", "params": { "name": "{context.packageName}" }, "save": "conflicts" }
+          ]
+        },
+        {
+          "id": "package",
+          "agent": "software-repository",
+          "goal": "Create the private package, then the version with silent switches, uninstall switches, and a detection rule.",
+          "mode": "write",
+          "dependsOn": ["conflicts"],
+          "needsConfirmation": true,
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/software-repository/{orgId}",
+              "body": { "name": "{context.packageName}", "vendor": "{context.vendor}" },
+              "save": "package"
+            }
+          ]
+        },
+        {
+          "id": "pilot",
+          "agent": "automations",
+          "goal": "Deploy the version to the test group only, and report per-endpoint results (not just the API 200).",
+          "mode": "write",
+          "dependsOn": ["package"],
+          "needsConfirmation": true,
+          "calls": [
+            {
+              "method": "POST",
+              "path": "/automations/instances/{orgId}",
+              "body": {
+                "actions": [
+                  { "type": "deployPackage", "packageId": "{steps.package.package}" }
+                ],
+                "scope": { "groupIds": ["{context.testGroupId}"] }
+              },
+              "save": "instance"
+            }
+          ]
+        },
+        {
+          "id": "verify",
+          "agent": "inventory",
+          "goal": "Confirm the app now appears on the pilot endpoints with the expected version.",
+          "mode": "read",
+          "dependsOn": ["pilot"],
+          "calls": [
+            { "method": "GET", "path": "/installed-software/{orgId}/data", "params": { "pageSize": 100 }, "save": "apps" }
+          ]
+        }
+      ]
+    },
+    "incident-triage": {
+      "title": "Incident triage",
+      "description": "Something went wrong: find what changed, which devices are affected, what ran, and produce evidence.",
+      "risk": "read-only",
+      "triggers": ["what changed", "incident", "outage", "who deleted", "failed deployment", "post mortem"],
+      "steps": [
+        {
+          "id": "changes",
+          "agent": "audit",
+          "goal": "Build the change timeline for the window: actor, action, object, timestamp.",
+          "mode": "read",
+          "calls": [
+            { "method": "GET", "path": "/audit/events", "params": { "pageSize": 100 }, "save": "events" }
+          ]
+        },
+        {
+          "id": "impact",
+          "agent": "endpoints",
+          "goal": "Which endpoints are offline or stale since the change window began?",
+          "mode": "read",
+          "dependsOn": ["changes"],
+          "calls": [
+            { "method": "GET", "path": "/endpoints/managed/{orgId}", "params": { "pageSize": 100 }, "save": "endpoints" }
+          ]
+        },
+        {
+          "id": "executions",
+          "agent": "automations",
+          "goal": "What ran in the window, and which endpoints failed with what error text?",
+          "mode": "read",
+          "dependsOn": ["changes"],
+          "calls": [
+            { "method": "GET", "path": "/automations/instances/{orgId}", "params": { "pageSize": 50 }, "save": "instances" }
+          ]
+        },
+        {
+          "id": "evidence",
+          "agent": "reporting",
+          "goal": "Assemble the report data that quantifies impact, and state its data timestamp.",
+          "mode": "read",
+          "dependsOn": ["executions"],
+          "calls": [
+            { "method": "GET", "path": "/reportdata/{orgId}/weekly_patch_statistics/data", "save": "report" }
+          ]
+        }
+      ]
+    }
   },
   "guardrails": {
     "readOnly": false,

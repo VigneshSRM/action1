@@ -105,6 +105,6 @@ that message rather than guessing twice.
    reachable). That is what `false-positive` status is for — but the API will keep
    listing it, so the record is the only place that nuance lives.
 3. **Remediation is not remediation proof.** The API records intent; verify actual
-   version state through `action1-inventory`.
+   version state through `inventory` agent.
 4. **Data freshness.** Scan cadence governs everything here; check the newest
    timestamp before presenting counts as "current risk".

@@ -13,9 +13,10 @@ __pycache__/
 .pytest_cache/
 
 # Node
+# NOTE: dist/ is intentionally NOT ignored — it holds the importable
+# single-file skill (scripts/build_skill.py -> dist/action1/SKILL.md).
 node_modules/
 .next/
-dist/
 out/
 .turbo/
 .vercel/

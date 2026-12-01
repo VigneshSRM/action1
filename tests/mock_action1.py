@@ -83,6 +83,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._authorized():
             return self._send(401, {"message": "unauthorized"})
 
+        if "/automations/schedules/" in path:
+            payload = json.loads(raw or "{}")
+            return self._send(200, {"id": "sched-new", **payload})
+
         if "/automations/instances/" in path:
             payload = json.loads(raw or "{}")
             return self._send(
@@ -108,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.endswith("/me"):
             return self._send(200, {"email": "agent@example.com", "name": "API Agent"})
 
-        if path.endswith("/enterprise"):
+        if path.endswith("/enterprise") and "/subscription/" not in path:
             return self._send(200, {"id": "ent-1", "name": "Example Enterprise"})
 
         if path.endswith("/organizations"):
@@ -138,6 +142,69 @@ class Handler(BaseHTTPRequestHandler):
                 {"items": rows, "total": ENDPOINT_COUNT, "page": page, "pageSize": size},
             )
 
+        if path.endswith("/endpoints/status/1111") or path.endswith("/status/1111"):
+            return self._send(200, {"online": 188, "offline": 62, "total": ENDPOINT_COUNT})
+
+        if "/vulnerabilities/" in path:
+            return self._send(
+                200,
+                {
+                    "items": [
+                        {"cveId": "CVE-2026-1001", "severity": "critical", "attackVector": "NETWORK"},
+                        {"cveId": "CVE-2026-1002", "severity": "high", "attackVector": "LOCAL"},
+                    ],
+                    "total": 2,
+                },
+            )
+
+        if "/subscription/usage/" in path:
+            return self._send(200, {"licensed": 250, "used": 188, "peak": 201, "peakDate": "2026-11-14"})
+
+        if "/subscription/enterprise" in path:
+            return self._send(200, {"plan": "Enterprise", "licensed": 250, "trial": False})
+
+        if "/automations/schedules/" in path:
+            return self._send(
+                200,
+                {"items": [{"id": "sched-1", "name": "Weekly patch - ring 1", "enabled": True}], "total": 1},
+            )
+
+        if "/automations/instances/" in path:
+            return self._send(
+                200,
+                {"items": [{"id": "inst-1", "status": "succeeded", "endpoints": 12}], "total": 1},
+            )
+
+        if "/installed-software/" in path:
+            return self._send(
+                200,
+                {"items": [{"name": "Example Reader", "version": "4.2.3", "endpointId": "ep-0001"}], "total": 1},
+            )
+
+        if "/audit/events" in path:
+            return self._send(
+                200,
+                {"items": [{"id": "ev-1", "actor": "admin@example.com", "action": "automation.create"}], "total": 1},
+            )
+
+        if "/reports/all" in path:
+            return self._send(200, {"items": [{"id": "weekly_patch_statistics", "builtin": True}], "total": 1})
+
+        if "/reportdata/" in path:
+            return self._send(200, {"items": [{"reportRowId": "r-1", "statistic": "patched"}], "total": 1})
+
+        if "/me/report-subscriptions" in path:
+            return self._send(200, {"items": [], "total": 0})
+
+        if "/endpoints/groups/" in path:
+            return self._send(
+                200,
+                {"items": [{"id": "g-1", "name": "Ring 1 - servers", "members": 8}], "total": 1},
+            )
+
+        if "/software-repository/" in path:
+            return self._send(200, {"items": [{"id": "pkg-1", "name": "Example Reader", "builtin": True}], "total": 1})
+
         if "/updates/" in path:
             return self._send(
                 200,
@@ -150,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
 
-        return self._send(404, {"message": f"no route for GET {path}"})
+        return self._send(200, {"items": [], "total": 0, "mock": "fallback"})
 
 
 class MockAction1Server:

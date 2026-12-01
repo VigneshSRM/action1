@@ -1,16 +1,64 @@
----
-name: action1-inventory
-description: Query Action1 installed-software inventory. Use it to find every application installed across an organization, list what is installed on one endpoint, check for a specific application or version (license audits, EOL/EOS checks, "who has X installed"), trigger a fresh inventory requery, and read inventory collection errors for devices that reported nothing.
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  section: Software Deployment. Installed Software Inventory
+# Agent: Inventory
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `inventory` |
+| **Risk** | medium |
+| **Chains that call it** | `license-review`, `software-package-publish` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | none — this brief is complete |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `orgId` | Organization scope. |
+| `softwareName` | Optional application to count or locate. |
+| `endpointIds` | Optional endpoints to check after a deployment. |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "inventory",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.apps` | Top applications with distinct-endpoint counts (deduplicated by endpoint id). |
+| `handoff.installedOn` | Endpoint list for the queried application. |
+| `handoff.lastSeenFloor` | Oldest endpoint check-in in the data — the freshness caveat. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Installed Software Inventory
-
-Read `skills/action1-core/SKILL.md` first. Read-only unless you call `requery`.
+The router has already loaded `config.json` and the guardrails; do not re-authenticate. Read-only unless you call `requery`.
 
 ## Read
 
@@ -39,7 +87,7 @@ The org-wide call can return tens of thousands of rows. Do not dump it. Always:
 
 1. Page with `--max-items` / `paginate(max_items=…)` for exploratory work.
 2. Aggregate before answering.
-3. If the operator wants the raw file, use an export path (`action1-reporting`) rather
+3. If the operator wants the raw file, use an export path (``reporting` agent`) rather
    than printing rows.
 
 ```python
@@ -81,7 +129,7 @@ the data; the EOL judgement comes from the vendor — never invent an EOL date.
 ### "An endpoint is missing from inventory"
 
 Read `/errors`. If it's absent there, the endpoint is likely offline
-(`action1-endpoints` → `lastSeen`). If it's present with an error, quote the message.
+(``endpoints` agent` → `lastSeen`). If it's present with an error, quote the message.
 Then `POST .../requery/{endpointId}` once and re-read after a reasonable wait.
 
 ## Requery
@@ -101,10 +149,10 @@ python scripts/action1.py post /installed-software/{orgId}/requery/{endpointId} 
 
 | Need | Skill |
 |---|---|
-| Is this app vulnerable? | `action1-vulnerabilities` |
-| Is this app patched? | `action1-patching` |
-| Install/upgrade/remove it | `action1-software-repository` + `action1-automations` |
-| Scheduled inventory report | `action1-reporting` |
+| Is this app vulnerable? | ``vulnerabilities` agent` |
+| Is this app patched? | ``patching` agent` |
+| Install/upgrade/remove it | ``software-repository` agent` + ``automations` agent` |
+| Scheduled inventory report | ``reporting` agent` |
 
 ## Guardrails & pitfalls
 
@@ -115,7 +163,7 @@ python scripts/action1.py post /installed-software/{orgId}/requery/{endpointId} 
 4. Inventory is per-agent-report, so `lastSeen` gates freshness: state the oldest
    endpoint check-in in any fleet-wide answer.
 5. Uninstalls leave stale entries until the next collection — cross-check with
-   `action1-endpoints` for offline devices before declaring software gone.
+   ``endpoints` agent` for offline devices before declaring software gone.
 
 Field-level notes: `/installed-software/{orgId}/data` returns the
 `Installed Software (report data)` schema (`Installed Software (fields)`); row field

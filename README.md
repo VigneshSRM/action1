@@ -1,184 +1,236 @@
-# Action1 agent skills
+# Action1 agent chains
 
-Agentic skill modules for the **Action1 REST API (v3.0)**, built from the official
-spec at <https://app.na-2.action1.com/apidocs/>.
-
-Every module is driven by **one file**: [`config.json`](./config.json) — API
-credentials, region, default organization, and guardrails. It reads the raw REST API
-through two small clients (Python + Node) and exposes the work as agent-readable
-`SKILL.md` files.
+**One skill file. Eleven sub-agents. Seven named chains.** Built from the Action1
+REST API v3.0 docs (<https://app.na-2.action1.com/apidocs/>), configured entirely by
+one [`config.json`](./config.json).
 
 ```
-config.json ──┬── lib/action1_client.py ── scripts/action1.py ── skills/action1-*/SKILL.md
-              └── lib/action1-client.mjs
+user request
+     │
+     ▼
+skills/action1/SKILL.md          ← the ONLY skill. Owns auth, org, guardrails, routing
+     │
+     ├── chain: health-check ─────▶ endpoints → patching → vulnerabilities → subscription
+     ├── chain: patch-rollout ────▶ endpoints → patching → automations → audit
+     ├── chain: cve-response ─────▶ vulnerabilities → endpoints → patching → automations → audit
+     ├── chain: license-review ───▶ subscription → endpoints → inventory → reporting
+     ├── chain: new-client-onboard ▶ access-control → endpoints → scripts → automations → reporting
+     ├── chain: software-package-publish ▶ software-repository → automations → inventory
+     └── chain: incident-triage ──▶ audit → endpoints → automations → reporting
+                                        │
+              agents/*.agent.md  ◀──────┘   (called one at a time, never loaded standalone)
+                                        │
+                    lib/ + scripts/  ◀──┘   (the API calls, guardrails, paging)
 ```
 
 ## Quickstart
 
 ```bash
-# 1. put your Action1 API credentials in config.json
-#    Console -> Settings -> API Credentials -> Client ID + Client Secret
-#    set auth.clientId, auth.clientSecret, api.region
+# 1. credentials: Action1 console -> Settings -> API Credentials
+#    then set auth.clientId + auth.clientSecret + api.region in config.json
+#    (or export ACTION1_CLIENT_ID / ACTION1_CLIENT_SECRET)
 
-# 2. find the organization id once, and store it
-python scripts/action1.py orgs --json
-#    -> copy an id into defaults.orgId
+# 2. pin the org once
+python scripts/action1.py orgs --json      # copy an id into defaults.orgId
 
 # 3. verify
-python scripts/action1.py config      # effective config, secret masked
-python scripts/action1.py whoami      # /me + /enterprise
-python scripts/validate_skills.py     # every SKILL.md + manifest is consistent
-python lib/action1_client.py          # client smoke test
+python scripts/action1.py whoami
+python scripts/run_chain.py --list
+python scripts/validate_skills.py
 ```
 
-No dependencies: Python 3.10+ standard library, Node 18+ global `fetch`.
+## Running a chain
 
-## What is in the box
+```bash
+python scripts/run_chain.py --list                      # every chain, agent order, write count
+python scripts/run_chain.py --show patch-rollout        # steps, goals, exact API calls
+python scripts/run_chain.py health-check                # read-only chain, runs immediately
+python scripts/run_chain.py patch-rollout \
+    --context groupId=g-1 --context rebootPolicy=suppress --dry-run
+python scripts/run_chain.py patch-rollout \
+    --context groupId=g-1 --context rebootPolicy=suppress --yes
+python scripts/run_chain.py incident-triage --out triage.json
+```
 
-| Path | Purpose |
+What the runner guarantees:
+
+| Behaviour | Why |
 |---|---|
-| `config.json` | **The** configuration: credentials, region, org, guardrails |
-| `config.schema.json` | JSON Schema for `config.json` (editor autocomplete + validation) |
-| `AGENTS.md` | Entry point for an agent: which skill to load, in what order |
-| `skills/manifest.json` | Machine-readable registry of all 12 modules |
-| `skills/action1-*/SKILL.md` | One skill per API area |
-| `lib/action1_client.py` | Python client (token cache, paging, retries, guardrails) |
-| `lib/action1-client.mjs` | Node/edge client for the same config (Vercel-friendly) |
-| `scripts/action1.py` | CLI used in every example |
-| `scripts/validate_skills.py` | Lints frontmatter, manifest, config, and secret hygiene |
-| `docs/api-reference.md` | Endpoint catalogue extracted from the Action1 docs |
+| Read steps run immediately | gathering data is safe and repeatable |
+| Write steps stop at `--yes` | a human owns the decision, always (exit code `3`) |
+| `guardrails.readOnly: true` refuses write steps | analyst/demo agents can't deploy (exit `4`) |
+| Values flow node to node | step 3 gets the package ids step 2 found — no copy-paste, no invented ids |
+| Unresolved `{context.x}` stays visible | the plan shows what the operator must supply |
+| `--dry-run` calls nothing | full plan without credentials, for review and CI |
 
-## Skill modules
+Each step also prints its **handoff prompt**: which agent brief to read, the goal it was
+given, and the JSON it must return. That is the same contract an LLM orchestrator
+follows when it runs the chain with reasoning instead of blind execution — one
+definition, two engines.
 
-| Skill | Use it for | Risk |
-|---|---|---|
-| `action1-core` | auth, config, regions, paging, conventions | none |
-| `action1-endpoints` | device inventory, groups, remote sessions, deployers | medium |
-| `action1-patching` | missing updates, approvals, patch rollout | **high** |
-| `action1-vulnerabilities` | CVE exposure, compensating controls | medium |
-| `action1-automations` | schedules, instances, action templates | **high** |
-| `action1-reporting` | report definitions, data, exports, subscriptions | medium |
-| `action1-inventory` | installed software | medium |
-| `action1-software-repository` | private packages, versions, uploads | **high** |
-| `action1-scripts-and-datasources` | script library, data sources, advanced settings | **high** |
-| `action1-access-control` | users, roles, RBAC, orgs, enterprise | **high** |
-| `action1-audit` | audit trail and exports | none |
-| `action1-subscription` | licensing and usage | low |
+## Agents
 
-## Credentials
+| Agent | Owns | Risk | Called by |
+|---|---|---|---|
+| [`endpoints`](./agents/endpoints.agent.md) | devices, groups, remote sessions, deployers | medium | health-check, patch-rollout, cve-response, new-client-onboard, incident-triage |
+| [`patching`](./agents/patching.agent.md) | missing updates, approvals, deploy-update payloads | **high** | health-check, patch-rollout, cve-response |
+| [`vulnerabilities`](./agents/vulnerabilities.agent.md) | CVE exposure, compensating controls | medium | health-check, cve-response |
+| [`automations`](./agents/automations.agent.md) | schedules, instances, action templates | **high** | patch-rollout, cve-response, new-client-onboard, software-package-publish |
+| [`reporting`](./agents/reporting.agent.md) | report data, exports, subscriptions | medium | license-review, new-client-onboard, incident-triage |
+| [`inventory`](./agents/inventory.agent.md) | installed software, seat counts | medium | license-review, software-package-publish |
+| [`software-repository`](./agents/software-repository.agent.md) | private packages, versions, uploads | **high** | software-package-publish |
+| [`scripts-and-datasources`](./agents/scripts-and-datasources.agent.md) | script library, data sources, settings | **high** | new-client-onboard, cve-response |
+| [`access-control`](./agents/access-control.agent.md) | users, roles, orgs, enterprise | **high** | new-client-onboard, license-review |
+| [`audit`](./agents/audit.agent.md) | audit trail, diagnostic logs | none | patch-rollout, cve-response, incident-triage, new-client-onboard |
+| [`subscription`](./agents/subscription.agent.md) | licences, usage, trial, quotes | low | health-check, license-review |
 
-Create credentials in the Action1 console: **Settings → API Credentials** → generate
-a Client ID and Client Secret. The API uses OAuth 2.0 client-credentials against
-`{baseUrl}/oauth2/token`.
+Each brief is self-contained: **inputs it receives**, **what it returns**, **handoff keys
+downstream agents consume**, and **rules** (stay in your lane, no invented ids, no writes
+without confirmation). Deep payload notes live in [`docs/reference/`](./docs/reference) and
+are read on demand.
 
-**Do not commit a real secret.** Preferred options, in order:
+## The one config
 
-1. Leave `config.json` with placeholders and export the secret in the environment:
-   ```bash
-   export ACTION1_CLIENT_ID=...
-   export ACTION1_CLIENT_SECRET=...
-   export ACTION1_ORG_ID=...
-   ```
-2. Or use the git-ignored overlay `config.local.json`:
-   ```json
-   { "auth": { "clientSecret": "…" }, "defaults": { "orgId": "…" } }
-   ```
-
-Precedence: environment → `config.local.json` → `config.json`.
-
-For Vercel, set the same names as project environment variables; the Node client
-picks them up with no code change.
-
-## Regions
-
-| `api.region` | Server |
-|---|---|
-| `na-2` | `https://app.na-2.action1.com` |
-| `na` | `https://app.action1.com` |
-| `eu` | `https://app.eu.action1.com` |
-| `uk` | `https://app.uk.action1.com` |
-| `au` | `https://app.au.action1.com` |
-
-Tokens are region-specific — a token minted on one server is rejected by another. The
-Python client keys its token cache by base URL for exactly this reason.
-
-## Guardrails
-
-`config.json` → `guardrails`:
-
-```json
+```jsonc
 {
-  "readOnly": false,
-  "requireConfirmationFor": ["DELETE", "PATCH", "POST"],
-  "allowedOrgIds": [],
-  "blockedPaths": ["/enterprise/request-closure"]
+  "api":    { "region": "na-2", "baseUrl": "https://app.na-2.action1.com/api/3.0" },
+  "auth":   { "clientId": "…", "clientSecret": "…", "tokenUrl": "…/oauth2/token" },
+  "defaults": { "orgId": "…" },
+
+  "orchestrator": { "skill": "skills/action1/SKILL.md", "runner": "scripts/run_chain.py",
+                    "onMissingDependency": "stop", "maxSteps": 20 },
+
+  "agents": { "patching": { "file": "agents/patching.agent.md", "risk": "high" }, "…": {} },
+
+  "chains": {
+    "patch-rollout": {
+      "title": "Patch rollout (ring 1 draft)",
+      "risk": "gated-write",
+      "triggers": ["patch these machines", "rollout"],
+      "context": { "groupId": "…", "rebootPolicy": "allow | suppress | schedule" },
+      "steps": [
+        { "id": "scope",  "agent": "endpoints", "mode": "read",
+          "calls": [{ "method": "GET", "path": "/endpoints/groups/{orgId}", "save": "groups" }] },
+        { "id": "backlog", "agent": "patching", "mode": "read", "dependsOn": ["scope"],
+          "calls": [{ "method": "GET", "path": "/updates/{orgId}", "save": "updates" }] },
+        { "id": "draft-schedule", "agent": "automations", "mode": "write",
+          "dependsOn": ["backlog", "scope"], "needsConfirmation": true,
+          "calls": [{ "method": "POST", "path": "/automations/schedules/{orgId}",
+                      "body": { "enabled": false,
+                                "actions": [{ "type": "deployUpdate",
+                                              "updates": "{steps.backlog.updates}" }],
+                                "scope": { "groupIds": ["{context.groupId}"] } } }] }
+      ]
+    }
+  },
+
+  "guardrails": { "readOnly": false, "requireConfirmationFor": ["DELETE", "PATCH", "POST"],
+                  "allowedOrgIds": [], "blockedPaths": ["/enterprise/request-closure"] }
 }
 ```
 
-- `readOnly: true` (or `ACTION1_READ_ONLY=1`) makes the clients refuse every write.
-  Use it for analyst, demo, and audit agents.
-- `requireConfirmationFor` makes the CLI demand `--yes` before a write method.
-- `allowedOrgIds` confines an agent to named tenants — the right setting for MSP agents.
-- `blockedPaths` hard-blocks destructive endpoints (account closure).
+**Placeholders** available inside a chain: `{orgId}`, `{context.KEY}` (operator input),
+`{steps.STEP.SAVE}` (output of an earlier step). `config.schema.json` validates the whole
+file.
 
-## CLI
+Precedence for values: **environment → `config.local.json` → `config.json`**
+(`ACTION1_CLIENT_ID`, `ACTION1_CLIENT_SECRET`, `ACTION1_ORG_ID`, `ACTION1_BASE_URL`,
+`ACTION1_ACCESS_TOKEN`, `ACTION1_READ_ONLY`).
+
+For Vercel, set those as project env vars; `lib/action1-client.mjs` reads the same
+`config.json`.
+
+## Publishing to a Skills UI (one import, then delete the old drafts)
+
+The repo layout is one skill + agents + chains on disk. Platforms that import a
+**single** skill get a compiled one — self-contained, no links to repo files:
 
 ```bash
-python scripts/action1.py config
-python scripts/action1.py token
-python scripts/action1.py whoami
-python scripts/action1.py orgs --json
-python scripts/action1.py search "chrome"
-
-# raw access to any of the ~100 endpoints
-python scripts/action1.py get /endpoints/managed/{orgId} --all --select id,name,status
-python scripts/action1.py get /updates/{orgId} -q pageSize=50 --json
-python scripts/action1.py post /automations/instances/{orgId} --body apply.json --yes
-python scripts/action1.py delete /endpoints/managed/{orgId}/{endpointId} --yes
+python scripts/build_skill.py          # -> dist/action1/SKILL.md  (453 lines, ~2.9k words)
+python scripts/build_skill.py --check  # CI: fail if the published skill drifted
 ```
 
-`{orgId}` and `{endpointId}` style placeholders are literal — substitute real ids from
-`orgs`/list calls. The CLI does not interpolate them for you.
+`dist/action1/SKILL.md` inlines the routing table, all seven chain playbooks (steps,
+goals, API calls, WRITE markers), eleven agent cards (owns / key endpoints / never), the
+handoff contract and the guardrails. It is only ever `name: action1` — never an
+`action1-*` name.
 
-## Using the skills with an agent
+### Cleaning up after a multi-skill deployment
 
-1. Point the agent at `AGENTS.md`.
-2. It loads `skills/action1-core/SKILL.md` first (credentials + conventions).
-3. It picks the module that matches the user's ask via `skills/manifest.json`.
-4. It calls the API through `lib/`, which applies guardrails and paging.
-5. Before any write it states method, path, scope, and blast radius, then waits.
+If twelve `action1-*` skills were already created (they show as *Draft* in
+**Customize → Skills**), delete all twelve and import the one. See
+[`dist/CLEANUP.md`](./dist/CLEANUP.md) for the list and the reason: every one of those
+drafts shares the `action1-` prefix, so a similarity-based router can quietly load a
+fragment of the old design instead of the real skill.
 
-Skills are plain Markdown with YAML frontmatter (`name`, `description`, `license`,
-`version`) so they work as Claude/IDE agent skills, or as retrieval documents for any
-RAG-based assistant.
+Nothing is lost — each old skill's content became an agent card inside the single
+skill, and its full brief is still in `agents/`.
+
+### Two deployments, one source
+
+| Deployment | Artifact | Entry point |
+|---|---|---|
+| Skills UI / single document | `dist/action1/SKILL.md` | upload as skill `action1` |
+| Repo / CI / local | `skills/action1/SKILL.md` + `agents/` + `config.json` | `scripts/run_chain.py` |
+
+Both are generated from the same `config.json` and `agents/*.agent.md`, and
+`validate_skills.py` fails if `dist/` drifts from source.
+
+## Adding a chain (no code)
+
+1. Add an entry under `chains` in `config.json` — steps, agents, goals, calls.
+2. `python scripts/run_chain.py --show <name>` — the loader rejects unknown agents,
+   forward dependencies, duplicate step ids, and chains over `maxSteps`.
+3. `python scripts/validate_skills.py` — same validation, plus placeholder and risk checks.
+4. Mention it in `skills/action1/SKILL.md` so the router can route to it (the validator
+   warns until you do).
+
+No new skill file is ever created. That is the point.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `config.json` | the single configuration: api key details, region, org, agents, chains, guardrails |
+| `config.schema.json` | JSON Schema for the above |
+| `skills/action1/SKILL.md` | **the only skill** — router, boot sequence, agent roster, chain table, handoff contract |
+| `agents/*.agent.md` | 11 sub-agent briefs with explicit input/output contracts |
+| `scripts/run_chain.py` | deterministic chain executor (`--list`, `--show`, `--dry-run`, `--yes`, `--out`) |
+| `scripts/action1.py` | raw API CLI (`config`, `whoami`, `orgs`, `search`, `get/post/patch/delete`) |
+| `scripts/validate_skills.py` | lints the single-skill topology, agents, chains, config, secrets |
+| `lib/action1_client.py` | Python client: token cache, retries, paging, envelope discovery, guardrails |
+| `lib/action1-client.mjs` | Node/edge client for the same config |
+| `docs/api-reference.md` | full endpoint catalogue from the published spec |
+| `docs/reference/` | deep payload notes for the six heavy agents |
+| `AGENTS.md` | agent entry point: load order, chain table, task loop, safety rails |
+| `dist/action1/SKILL.md` | **the importable single-file skill** (built, verified current) |
+| `dist/CLEANUP.md` | the 12 superseded skills to delete from a Skills UI |
+| `tests/` | mock Action1 server + 47 offline tests |
+
+## Guardrails
+
+- `readOnly: true` turns every chain into an advisory run.
+- `allowedOrgIds` confines the session to named tenants (the right setting for MSP agents).
+- `blockedPaths` hard-blocks `/enterprise/request-closure`.
+- Patch and software chains deploy to ring 1 / a test group; schedules are created
+  `enabled: false`.
+- `access-control` steps are enterprise-scoped: confirm by name *and* id; never remove the
+  last administrator.
 
 ## Testing
 
-Fully offline — a mock Action1 server exercises auth, paging, writes, and guardrails
-with no credentials and no network:
-
 ```bash
-python -m unittest tests.test_client -v    # 26 tests: auth, paging, guardrails, CLI, package
-python scripts/validate_skills.py          # structure + secret hygiene
-python tests/mock_action1.py --port 8765   # standalone mock, if you want to poke it by hand
+python -m unittest tests.test_client -v     # 47 tests, fully offline
+python scripts/validate_skills.py
+python tests/mock_action1.py --port 8765    # poke the mock by hand
 ```
 
-Against a real tenant:
-
-```bash
-python lib/action1_client.py             # auth + org list (needs credentials)
-node --input-type=module -e '
-  import { Action1Client } from "./lib/action1-client.mjs";
-  const a1 = await Action1Client.fromConfig();
-  console.log(a1.baseUrl, (await a1.get("/me")) ? "auth ok" : "no");
-'
-```
-
-`validate_skills.py` fails the build if a `SKILL.md` loses its frontmatter, if the
-manifest points at a missing file, or if `config.json` contains what looks like a real
-secret.
+The suite covers auth/token caching, paging, envelope discovery, every guardrail, the CLI,
+the chain engine (read-only chains run to completion, write chains stop for confirmation
+at exit `3`, read-only mode refuses them at exit `4`, dry-run plans without credentials,
+forward `dependsOn` rejected), and the compiled single-file skill (deterministic build,
+self-contained, covers every chain and agent, platform-friendly size).
 
 ## License
 
-MIT. The skills describe the Action1 public API; Action1 and its marks belong to
-Action1 Corporation.
+MIT. Action1 and its marks belong to Action1 Corporation.

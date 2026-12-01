@@ -1,16 +1,64 @@
----
-name: action1-reporting
-description: Work with Action1 reports and report data. Use it to list built-in and custom reports and categories, create or edit a custom report, pull report rows for an organization, re-query a stale report, drill into a single row, export a report to CSV/XLSX, and manage scheduled email report subscriptions.
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  section: Reports
+# Agent: Reporting
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `reporting` |
+| **Risk** | medium |
+| **Chains that call it** | `license-review`, `new-client-onboard`, `incident-triage` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | [`docs/reference/reporting.md`](../../docs/reference/reporting.md) — read only when a payload detail matters |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `orgId` | Organization scope. |
+| `reportId` | Report to read or export, when already known. |
+| `goal` | "give me the number", "export it", or "subscribe someone". |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "reporting",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.reportIds` | Report ids that answered the question, with data timestamps. |
+| `handoff.rows` | Aggregated values (never a raw dump). |
+| `handoff.exportPath` | Local file path when an export was produced. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Reporting
-
-Read `skills/action1-core/SKILL.md` first.
+The router has already loaded `config.json` and the guardrails; do not re-authenticate.
 
 ## Two layers — do not mix them up
 
@@ -105,7 +153,7 @@ Exports can be large — stream/write once, don't print them into the chat.
 ## Custom reports
 
 `POST /reports/all/custom` builds a report on top of a **data source**
-(`action1-scripts-and-datasources`). A custom report body carries a name, category,
+(``scripts-and-datasources` agent`). A custom report body carries a name, category,
 and the columns/select to expose from the data source.
 
 Workflow for "give me a report of X":
@@ -150,4 +198,4 @@ Read an existing subscription first — recipient/format field names vary.
 6. Excel/PDF export formats are decided server-side — don't promise a specific
    format without checking the response content type.
 
-Path and schema detail: `reference/endpoints.md`.
+Path and schema detail (read on demand): `docs/reference/reporting.md`.
