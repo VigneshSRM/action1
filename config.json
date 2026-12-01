@@ -1,0 +1,45 @@
+{
+  "api": {
+    "region": "na-2",
+    "baseUrl": "https://app.na-2.action1.com/api/3.0",
+    "timeoutMs": 30000,
+    "maxRetries": 3,
+    "userAgent": "action1-agent-skills/1.0"
+  },
+  "auth": {
+    "type": "oauth2_client_credentials",
+    "tokenUrl": "https://app.na-2.action1.com/api/3.0/oauth2/token",
+    "clientId": "PASTE_ACTION1_CLIENT_ID",
+    "clientSecret": "PASTE_ACTION1_CLIENT_SECRET",
+    "tokenCachePath": ".cache/action1-token.json",
+    "tokenSkewSeconds": 120
+  },
+  "defaults": {
+    "orgId": "PASTE_ORG_ID",
+    "page": 0,
+    "pageSize": 100,
+    "timeoutSeconds": 60
+  },
+  "modules": {
+    "core": true,
+    "endpoints": true,
+    "patching": true,
+    "vulnerabilities": true,
+    "automations": true,
+    "reporting": true,
+    "inventory": true,
+    "softwareRepository": true,
+    "scriptsAndDataSources": true,
+    "accessControl": true,
+    "audit": true,
+    "subscription": true
+  },
+  "guardrails": {
+    "readOnly": false,
+    "requireConfirmationFor": ["DELETE", "PATCH", "POST"],
+    "allowedOrgIds": [],
+    "blockedPaths": [
+      "/enterprise/request-closure"
+    ]
+  }
+}

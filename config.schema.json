@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/VigneshSRM/action1/config.schema.json",
+  "title": "Action1 agent skills configuration",
+  "description": "Single configuration file consumed by every Action1 skill module in this repository.",
+  "type": "object",
+  "required": ["api", "auth", "defaults"],
+  "additionalProperties": false,
+  "properties": {
+    "api": {
+      "type": "object",
+      "required": ["baseUrl"],
+      "additionalProperties": false,
+      "properties": {
+        "region": {
+          "type": "string",
+          "enum": ["na-2", "na", "eu", "uk", "au"],
+          "description": "Action1 cloud region. na-2 = North America 2, na = North America, eu = Europe, uk = United Kingdom, au = Australia."
+        },
+        "baseUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Fully-qualified API base URL including /api/3.0."
+        },
+        "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 600000, "default": 30000 },
+        "maxRetries": { "type": "integer", "minimum": 0, "maximum": 10, "default": 3 },
+        "userAgent": { "type": "string" }
+      }
+    },
+    "auth": {
+      "type": "object",
+      "required": ["tokenUrl", "clientId", "clientSecret"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "oauth2_client_credentials" },
+        "tokenUrl": { "type": "string", "format": "uri" },
+        "clientId": {
+          "type": "string",
+          "description": "Action1 API credential Client ID. Create under Settings -> API Credentials in the Action1 console."
+        },
+        "clientSecret": {
+          "type": "string",
+          "description": "Action1 API credential Client Secret. Never commit a real value; use ACTION1_CLIENT_SECRET instead."
+        },
+        "tokenCachePath": {
+          "type": "string",
+          "description": "Where cached bearer tokens are written. Keep this path git-ignored."
+        },
+        "tokenSkewSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 120,
+          "description": "Refresh the token this many seconds before it actually expires."
+        }
+      }
+    },
+    "defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orgId": {
+          "type": "string",
+          "description": "Default organization id used whenever a skill call needs {orgId}. Resolve with GET /organizations."
+        },
+        "page": { "type": "integer", "minimum": 0, "default": 0 },
+        "pageSize": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
+        "timeoutSeconds": { "type": "integer", "minimum": 1, "default": 60 }
+      }
+    },
+    "modules": {
+      "type": "object",
+      "description": "Turn skill modules on or off for this deployment. Disabled modules must not be used by agents.",
+      "additionalProperties": { "type": "boolean" }
+    },
+    "guardrails": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "readOnly": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, every non-GET call is refused by the client library and CLI."
+        },
+        "requireConfirmationFor": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["GET", "POST", "PATCH", "DELETE", "PUT"] },
+          "description": "HTTP methods an agent must confirm with the operator before sending."
+        },
+        "allowedOrgIds": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "If non-empty, calls whose orgId is not in this list are refused."
+        },
+        "blockedPaths": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Path prefixes that are always refused, e.g. /enterprise/request-closure."
+        }
+      }
+    }
+  }
+}
