@@ -1,16 +1,63 @@
----
-name: action1-access-control
-description: Manage Action1 users, roles, and organizations. Use it to list users and their roles, create or update users, deactivate or delete a user, list permission templates, create or clone RBAC roles, assign or unassign users to roles, read and update the enterprise object, and list, create, update, or delete organizations (MSP client tenants). Covers the /me endpoint for the current API identity.
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  sections: Security. Users Management, Enterprise Object, Organization Object, RBAC
+# Agent: Access Control
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `access-control` |
+| **Risk** | high |
+| **Chains that call it** | `new-client-onboard`, `license-review` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | none — this brief is complete |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `goal` | "who has admin", "create a technician scoped to client X", or "list orgs". |
+| `orgId` | Optional — these endpoints are enterprise-scoped, not org-scoped. |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "access-control",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.orgId` | Created or resolved organization id. |
+| `handoff.users` | Users with the roles that matter, admin-capable accounts flagged. |
+| `handoff.roleIds` | Roles created or cloned, with their permission scope. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Access Control
-
-Read `skills/action1-core/SKILL.md` first. These endpoints are **not** org-scoped —
+The router has already loaded `config.json` and the guardrails; do not re-authenticate. These endpoints are **not** org-scoped —
 they operate on the whole enterprise. A mistake here changes who can log in and what
 they can do.
 

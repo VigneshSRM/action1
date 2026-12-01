@@ -66,7 +66,7 @@ org's groups, automations and reports immediately.
 Per-device list of missing updates — the same data the updates module aggregates,
 scoped to one endpoint. Each row typically carries package id, package name,
 current and available version, update type (OS / third-party), severity, and
-approval state. Feed the package ids to `action1-patching` to deploy.
+approval state. Feed the package ids to `patching` agent to deploy.
 
 ## Endpoint groups
 

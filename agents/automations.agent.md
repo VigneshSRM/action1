@@ -1,16 +1,65 @@
----
-name: action1-automations
-description: Create, inspect, update, and run Action1 automations. Use it to list and read automation schedules, build a schedule from actions plus scope plus timing, apply an automation immediately to endpoints or groups, poll instances and per-endpoint results, stop a running automation, remove actions or whole schedules, and read the action templates that define what an automation can do (run script, deploy updates, install software, reboot).
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  section: Automations
+# Agent: Automations
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `automations` |
+| **Risk** | high |
+| **Chains that call it** | `patch-rollout`, `cve-response`, `new-client-onboard`, `software-package-publish`, `incident-triage` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | [`docs/reference/automations.md`](../../docs/reference/automations.md) — read only when a payload detail matters |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `orgId` | Organization scope. |
+| `groupIds` | Target scope handed over by the endpoints agent. |
+| `actions` | Deploy-update / deploy-package / run-script intent handed over by a specialist agent. |
+| `goal` | "create a disabled draft", "apply now", or "report what ran". |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "automations",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.automationId` | Created or matched schedule id. |
+| `handoff.instanceId` | Instance id when something was applied. |
+| `handoff.results` | succeeded/failed/pending histogram plus failed endpoint ids with error text. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Automations
-
-Read `skills/action1-core/SKILL.md` first. **Highest-risk module in this repo** — an
+The router has already loaded `config.json` and the guardrails; do not re-authenticate. **Highest-risk module in this repo** — an
 automation touches many machines at once.
 
 ## Mental model
@@ -68,7 +117,7 @@ Skeleton (mirror a real payload for exact keys):
 {
   "name": "Weekly patch - ring 1",
   "enabled": true,
-  "actions": [ { "type": "deployUpdate", "…": "see action1-patching" } ],
+  "actions": [ { "type": "deployUpdate", "…": "see `patching` agent" } ],
   "scope": { "groupIds": ["<groupId>"] },
   "schedule": { "type": "recurring", "recurrence": { "frequency": "weekly", "dayOfWeek": "Tuesday", "time": "02:00" } }
 }
@@ -128,7 +177,7 @@ your mental list, the template is the source of truth.
 Two shapes (see `Run Script` union in the spec):
 
 - **from library** — reference an existing script by id plus parameters
-  (`action1-scripts-and-datasources` manages the library).
+  (``scripts-and-datasources` agent` manages the library).
 - **manual** — inline script text and interpreter.
 
 Prefer the library form: it is versioned, reviewable, and reusable. Inline scripts
@@ -157,4 +206,4 @@ inside a schedule are untraceable a month later.
    id, not the schedule id.
 5. **Stop ≠ rollback.** Stopping does not undo installed patches or executed scripts.
 
-Full path list and payload notes: `reference/endpoints.md`.
+Full path list and payload notes (read on demand): `docs/reference/automations.md`.

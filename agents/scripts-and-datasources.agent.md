@@ -1,16 +1,64 @@
----
-name: action1-scripts-and-datasources
-description: Manage Action1 script and data-collection building blocks. Use it to browse the Script Library of PowerShell and CMD scripts, create or update a custom script with parameters, and to list, create, update, or delete data sources that feed reports and alerts. Also covers advanced settings created from built-in setting templates and applied at group, organization, or enterprise scope.
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  sections: Script Library, Data Sources, Advanced Settings
+# Agent: Scripts and Data Sources
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `scripts-and-datasources` |
+| **Risk** | high |
+| **Chains that call it** | `new-client-onboard`, `cve-response` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | none — this brief is complete |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `orgId` | Organization scope. |
+| `goal` | "find a script", "create one", "what data sources feed this report". |
+| `scriptId` | Optional script to run or inspect. |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "scripts-and-datasources",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.scriptIds` | Scripts matched or created, with parameters and language. |
+| `handoff.dataSourceIds` | Data sources that feed the requested report, with column contracts. |
+| `handoff.testedOn` | The single endpoint used to prove a new script before scheduling. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Scripts, Data Sources, Advanced Settings
-
-Read `skills/action1-core/SKILL.md` first. Three related building blocks:
+The router has already loaded `config.json` and the guardrails; do not re-authenticate. Three related building blocks:
 
 - **Scripts** run code on endpoints (via automations).
 - **Data sources** collect structured data from endpoints (consumed by reports/alerts).
@@ -96,7 +144,7 @@ Workflow for a new custom report:
 1. `GET /data-sources/all` — is there already a data source that returns this?
 2. Create/update the data source; run it (`POST /reportdata/.../requery` on a report, or
    create a report and read `/data`) and confirm rows + column names.
-3. Only then create the custom report (`action1-reporting`) with those exact ids.
+3. Only then create the custom report (``reporting` agent`) with those exact ids.
 
 ## Advanced Settings
 

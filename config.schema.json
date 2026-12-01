@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/VigneshSRM/action1/config.schema.json",
-  "title": "Action1 agent skills configuration",
-  "description": "Single configuration file consumed by every Action1 skill module in this repository.",
+  "title": "Action1 agent-chain configuration",
+  "description": "The single configuration file consumed by the router skill, every agent, and scripts/run_chain.py.",
   "type": "object",
-  "required": ["api", "auth", "defaults"],
+  "required": ["api", "auth", "defaults", "orchestrator", "agents", "chains"],
   "additionalProperties": false,
   "properties": {
     "api": {
@@ -15,13 +15,9 @@
         "region": {
           "type": "string",
           "enum": ["na-2", "na", "eu", "uk", "au"],
-          "description": "Action1 cloud region. na-2 = North America 2, na = North America, eu = Europe, uk = United Kingdom, au = Australia."
+          "description": "na-2 = North America 2, na = North America, eu, uk, au"
         },
-        "baseUrl": {
-          "type": "string",
-          "format": "uri",
-          "description": "Fully-qualified API base URL including /api/3.0."
-        },
+        "baseUrl": { "type": "string", "format": "uri" },
         "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 600000, "default": 30000 },
         "maxRetries": { "type": "integer", "minimum": 0, "maximum": 10, "default": 3 },
         "userAgent": { "type": "string" }
@@ -36,41 +32,124 @@
         "tokenUrl": { "type": "string", "format": "uri" },
         "clientId": {
           "type": "string",
-          "description": "Action1 API credential Client ID. Create under Settings -> API Credentials in the Action1 console."
+          "description": "Action1 API credential Client ID (console -> Settings -> API Credentials)."
         },
         "clientSecret": {
           "type": "string",
-          "description": "Action1 API credential Client Secret. Never commit a real value; use ACTION1_CLIENT_SECRET instead."
+          "description": "Never commit a real value; use ACTION1_CLIENT_SECRET or config.local.json."
         },
-        "tokenCachePath": {
-          "type": "string",
-          "description": "Where cached bearer tokens are written. Keep this path git-ignored."
-        },
-        "tokenSkewSeconds": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 120,
-          "description": "Refresh the token this many seconds before it actually expires."
-        }
+        "tokenCachePath": { "type": "string" },
+        "tokenSkewSeconds": { "type": "integer", "minimum": 0, "default": 120 }
       }
     },
     "defaults": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "orgId": {
-          "type": "string",
-          "description": "Default organization id used whenever a skill call needs {orgId}. Resolve with GET /organizations."
-        },
+        "orgId": { "type": "string", "description": "Default {orgId} for every chain step." },
         "page": { "type": "integer", "minimum": 0, "default": 0 },
         "pageSize": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },
         "timeoutSeconds": { "type": "integer", "minimum": 1, "default": 60 }
       }
     },
-    "modules": {
+    "orchestrator": {
       "type": "object",
-      "description": "Turn skill modules on or off for this deployment. Disabled modules must not be used by agents.",
-      "additionalProperties": { "type": "boolean" }
+      "required": ["skill", "runner"],
+      "additionalProperties": false,
+      "properties": {
+        "skill": { "type": "string", "description": "The one and only skill file (router)." },
+        "runner": { "type": "string", "description": "Deterministic chain executor." },
+        "onMissingDependency": {
+          "type": "string",
+          "enum": ["stop", "skip"],
+          "description": "What a chain does when an earlier step produced nothing useful."
+        },
+        "maxSteps": { "type": "integer", "minimum": 1, "maximum": 100, "default": 20 },
+        "defaultChain": { "type": "string", "description": "Chain used when a request is ambiguous." }
+      }
+    },
+    "agents": {
+      "type": "object",
+      "description": "Sub-agents the router may call. Keys are agent ids used in chains.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["file", "risk"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string", "description": "Agent brief path, relative to the repo root." },
+          "risk": { "type": "string", "enum": ["none", "low", "medium", "high"] },
+          "owns": { "type": "string", "description": "What this agent is responsible for." }
+        }
+      }
+    },
+    "chains": {
+      "type": "object",
+      "description": "Named sequences of agent steps. Placeholders: {orgId}, {context.KEY}, {steps.STEP.SAVE}.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["title", "risk", "steps"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "risk": { "type": "string", "enum": ["read-only", "gated-write", "write"] },
+          "triggers": { "type": "array", "items": { "type": "string" } },
+          "context": {
+            "type": "object",
+            "description": "Values the operator must supply via --context.",
+            "additionalProperties": { "type": "string" }
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": ["id", "agent", "mode", "calls"],
+              "additionalProperties": false,
+              "properties": {
+                "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+                "agent": {
+                  "type": "string",
+                  "description": "Must exist in config.agents."
+                },
+                "goal": {
+                  "type": "string",
+                  "description": "One sentence handed to the agent as its task."
+                },
+                "mode": { "type": "string", "enum": ["read", "write"] },
+                "dependsOn": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "description": "Step ids that must run (and succeed) first."
+                },
+                "needsConfirmation": { "type": "boolean", "default": false },
+                "calls": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["method", "path"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "method": {
+                        "type": "string",
+                        "enum": ["GET", "POST", "PATCH", "PUT", "DELETE"]
+                      },
+                      "path": { "type": "string", "description": "API path with optional placeholders." },
+                      "params": { "type": "object" },
+                      "body": {},
+                      "save": {
+                        "type": "string",
+                        "description": "Key to store the response under for later steps."
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     },
     "guardrails": {
       "type": "object",
@@ -79,22 +158,21 @@
         "readOnly": {
           "type": "boolean",
           "default": false,
-          "description": "When true, every non-GET call is refused by the client library and CLI."
+          "description": "Refuses every write step and every non-GET call."
         },
         "requireConfirmationFor": {
           "type": "array",
-          "items": { "type": "string", "enum": ["GET", "POST", "PATCH", "DELETE", "PUT"] },
-          "description": "HTTP methods an agent must confirm with the operator before sending."
+          "items": { "type": "string", "enum": ["GET", "POST", "PATCH", "PUT", "DELETE"] }
         },
         "allowedOrgIds": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "If non-empty, calls whose orgId is not in this list are refused."
+          "description": "If non-empty, calls outside these orgs fail closed."
         },
         "blockedPaths": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Path prefixes that are always refused, e.g. /enterprise/request-closure."
+          "description": "Path prefixes that are always refused."
         }
       }
     }

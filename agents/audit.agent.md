@@ -1,16 +1,64 @@
----
-name: action1-audit
-description: Read the Action1 audit trail. Use it to answer who changed what and when — configuration changes, user actions, automation runs, deployments — to fetch a single audit record by id, and to export audit data for compliance evidence. Read-only.
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  section: Audit Trail
+# Agent: Audit
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `audit` |
+| **Risk** | none |
+| **Chains that call it** | `patch-rollout`, `cve-response`, `incident-triage`, `new-client-onboard` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | none — this brief is complete |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `goal` | "who changed what", "prove it for the auditor". |
+| `from/to` | Time window; default to the current chain's run window. |
+| `objectId` | Optional object (automation, endpoint, org) to filter on. |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "audit",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.events` | Actor, timestamp, action, object — the minimal evidence rows. |
+| `handoff.evidencePath` | Export file path when a compliance artefact was produced. |
+| `handoff.retentionCaveat` | `true` when the window may predate retained history. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Audit Trail
-
-Read `skills/action1-core/SKILL.md` first. This module is strictly read-only — there
+The router has already loaded `config.json` and the guardrails; do not re-authenticate. This module is strictly read-only — there
 is no audit write path, by design.
 
 ## Endpoints
@@ -61,7 +109,7 @@ role/org changes called out — those are the ones that matter.
 → use `/audit/export` for the period rather than inlining thousands of rows, and state
 the exact window covered. Note that the audit API shows *Action1* activity, not
 endpoint-side events (patches applied by the OS, local logons). For endpoint evidence,
-pair with `action1-patching` instance results and `action1-reporting`.
+pair with ``patching` agent` instance results and ``reporting` agent`.
 
 ## Diagnostic logs are a different thing
 
@@ -102,5 +150,5 @@ Write exports to disk and report the filename, the row/time range, and the conte
 3. **Timestamps are UTC** (ISO-8601). Convert for display and state the zone.
 4. **Absence of a record ≠ absence of an action** if you filtered by the wrong actor or
    object id. Sanity-check by querying the window without the object filter.
-5. Correlate with `action1-automations` instance results when asked "did the change take
+5. Correlate with ``automations` agent` instance results when asked "did the change take
    effect?" — audit proves intent, instance results prove outcome.

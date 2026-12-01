@@ -1,16 +1,62 @@
----
-name: action1-subscription
-description: Check Action1 licensing and usage. Use it to read enterprise license details (plan, seats, expiry), see whether a free trial is active, calculate usage statistics for the enterprise, all organizations, or one organization, and to start or extend a trial or request a quote. Mostly read-only; trial and quote requests are writes.
-license: MIT
-version: 1.0.0
-metadata:
-  api_version: "3.0"
-  sections: Subscription, Subscription. Calculating Usage Statistics
+# Agent: Subscription
+
+> Sub-agent invoked by the single router skill [`skills/action1/SKILL.md`](../../skills/action1/SKILL.md).
+> Never loaded directly by a user, and never invoked without a `goal` from the router.
+
+| | |
+|---|---|
+| **Agent id** | `subscription` |
+| **Risk** | low |
+| **Chains that call it** | `health-check`, `license-review` |
+| **Config** | [`config.json`](../../config.json) — credentials, org, guardrails |
+| **Reference** | none — this brief is complete |
+
+## Contract
+
+**Inputs you receive**
+
+| Key | Meaning |
+|---|---|
+| `goal` | "how many seats", "is the trial ending", "per-org growth". |
+
+**What you return to the chain** — one JSON object, nothing else:
+
+```json
+{
+  "agent": "subscription",
+  "ok": true,
+  "summary": "one sentence a human can read",
+  "data": { "counts": {}, "timestamps": {} },
+  "handoff": {},
+  "needsConfirmation": null
+}
+```
+
+Set `needsConfirmation` to `{"method": "...", "path": "...", "blastRadius": "...", "why": "..."}`
+when the next step would write. The router turns that into an operator question; you do
+not write without an explicit yes.
+
+**Handoff keys downstream agents consume**
+
+| Key | Contents |
+|---|---|
+| `handoff.licensed` | Licensed seat count. |
+| `handoff.used` | Currently managed endpoints. |
+| `handoff.peak` | Peak in the billing window, with the date it occurred. |
+
+## Rules
+
+- Stay inside your area. If a step needs patch deployment, return the plan in
+  `handoff.rolloutPlan` and let the `automations` agent execute it.
+- Report numbers you fetched in this run, with the data timestamp. No estimates.
+- If your inputs are insufficient, return `ok: false` with the missing keys in
+  `data.missing` — do not invent an org id, group id, or package id.
+- Load nothing else from this repo except `config.json` and (if listed above) your
+  reference file. The router is the only entry point.
+
 ---
 
-# Action1 Subscription and Usage
-
-Read `skills/action1-core/SKILL.md` first.
+The router has already loaded `config.json` and the guardrails; do not re-authenticate.
 
 ## Endpoints
 
@@ -85,5 +131,5 @@ reality.
 4. Currency, tax and payment method are console concerns; this API does not expose
    invoices.
 5. Conventional reminder: seat/licence questions are frequently attached to a
-   decommissioning request. Pair the answer with `action1-endpoints` (how many endpoints
+   decommissioning request. Pair the answer with ``endpoints` agent` (how many endpoints
    are actually live) so the operator sees where seats are being wasted.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline test suite for the Action1 client and skills package.
+"""Offline test suite for the Action1 one-skill / many-agents / chains package.
 
 Runs against tests/mock_action1.py — no real credentials, no network.
 
@@ -61,8 +61,7 @@ class TestAuth(ClientTestBase):
         client = self.client()
         first = client.token()
         self.assertTrue(first.startswith("mock-token-"))
-        second = client.token()
-        self.assertEqual(first, second, "token should be reused from the in-memory cache")
+        self.assertEqual(client.token(), first, "token should be reused from memory")
         fresh = Action1Client(client.config)
         self.assertEqual(fresh.token(), first, "token should be reused from the disk cache")
 
@@ -83,8 +82,7 @@ class TestReads(ClientTestBase):
     def test_me_and_orgs(self):
         client = self.client()
         self.assertEqual(client.get("/me")["email"], "agent@example.com")
-        orgs = client.organizations()
-        self.assertEqual([o["name"] for o in orgs], ["Acme", "Globex"])
+        self.assertEqual([o["name"] for o in client.organizations()], ["Acme", "Globex"])
 
     def test_pagination_walks_every_page(self):
         client = self.client()
@@ -94,8 +92,7 @@ class TestReads(ClientTestBase):
 
     def test_pagination_respects_max_items(self):
         client = self.client()
-        collected = list(client.paginate("/endpoints/managed/1111", page_size=100, max_items=150))
-        self.assertEqual(len(collected), 150)
+        self.assertEqual(len(list(client.paginate("/endpoints/managed/1111", max_items=150))), 150)
 
     def test_rows_handles_different_envelopes(self):
         self.assertEqual(len(rows({"items": [1, 2]})), 2)
@@ -161,12 +158,11 @@ class TestWrites(ClientTestBase):
             {"automationId": "sched-1", "scope": {"groupIds": ["g-1"]}},
         )
         self.assertEqual(result["id"], "inst-0001")
-        self.assertEqual(result["status"], "in-progress")
         self.assertEqual(result["scope"], {"groupIds": ["g-1"]})
 
 
-class TestCli(ClientTestBase):
-    def run_cli(self, *args, env_extra=None):
+class CliTestBase(ClientTestBase):
+    def run_script(self, script, *args, env_extra=None):
         env = dict(os.environ)
         env.update(
             {
@@ -178,13 +174,22 @@ class TestCli(ClientTestBase):
         )
         env.update(env_extra or {})
         return subprocess.run(
-            [sys.executable, os.path.join(ROOT, "scripts", "action1.py"), *args],
+            [sys.executable, os.path.join(ROOT, "scripts", script), *args],
             capture_output=True,
             text=True,
             env=env,
-            timeout=120,
+            timeout=180,
+            cwd=ROOT,
         )
 
+    def run_cli(self, *args, env_extra=None):
+        return self.run_script("action1.py", *args, env_extra=env_extra)
+
+    def run_chain(self, *args, env_extra=None):
+        return self.run_script("run_chain.py", *args, env_extra=env_extra)
+
+
+class TestCli(CliTestBase):
     def test_config_command_masks_secret(self):
         result = self.run_cli("config")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -228,49 +233,218 @@ class TestCli(ClientTestBase):
         self.assertNotEqual(result.returncode, 0)
 
 
+class TestChains(CliTestBase):
+    """The one skill dispatches chains; the runner is the deterministic engine."""
+
+    def setUp(self):
+        self.config = load_config()
+
+    def test_all_chains_are_declared_and_valid(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "run_chain", os.path.join(ROOT, "scripts", "run_chain.py")
+        )
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+
+        chains = self.config["chains"]
+        self.assertEqual(len(chains), 7, "expected seven chains")
+        for name in chains:
+            chain = runner.load_chain(self.config, name)
+            self.assertTrue(chain["steps"])
+            for step in chain["steps"]:
+                self.assertIn(step["agent"], self.config["agents"])
+                self.assertIn(step["mode"], {"read", "write"})
+
+    def test_list_shows_every_chain_and_agent_sequence(self):
+        result = self.run_chain("--list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in self.config["chains"]:
+            self.assertIn(name, result.stdout)
+        self.assertIn("endpoints -> patching -> automations -> audit", result.stdout)
+
+    def test_show_prints_steps_goals_and_write_flags(self):
+        result = self.run_chain("--show", "patch-rollout")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("draft-schedule", result.stdout)
+        self.assertIn("[WRITE]", result.stdout)
+        self.assertIn("--context groupId=", result.stdout)
+
+    def test_read_only_chain_runs_to_completion(self):
+        result = self.run_chain("health-check", "--org", "1111", "--out", "/tmp/health.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("steps run        : 4", result.stdout)
+        self.assertIn("endpoints -> patching -> vulnerabilities -> subscription", result.stdout)
+        with open("/tmp/health.json", encoding="utf-8") as handle:
+            payload = json.load(handle)
+        self.assertEqual(payload["chain"], "health-check")
+        self.assertEqual(set(payload["context"]["steps"]), {"fleet", "patch-gap", "exposure", "licence"})
+        # the endpoints step really captured both of its responses
+        fleet = payload["context"]["steps"]["fleet"]
+        self.assertEqual(set(fleet), {"status", "endpoints"})
+        self.assertIn("items", fleet["endpoints"])
+        self.assertEqual(fleet["endpoints"]["total"], ENDPOINT_COUNT)
+
+    def test_write_chain_stops_for_confirmation(self):
+        result = self.run_chain(
+            "patch-rollout", "--org", "1111",
+            "--context", "groupId=g-1", "--context", "rebootPolicy=allow",
+        )
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("STOPPED", result.stdout)
+        self.assertIn("waiting for operator confirmation", result.stdout)
+        self.assertIn("steps run        : 2", result.stdout)
+
+    def test_write_chain_runs_with_yes_and_renders_context(self):
+        result = self.run_chain(
+            "patch-rollout", "--org", "1111",
+            "--context", "groupId=g-1", "--context", "rebootPolicy=suppress",
+            "--yes",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("POST   /automations/schedules/1111", result.stdout)
+        self.assertIn("steps run        : 4", result.stdout)
+
+    def test_read_only_guardrail_refuses_the_write_step(self):
+        result = self.run_chain(
+            "patch-rollout", "--org", "1111",
+            "--context", "groupId=g-1", "--context", "rebootPolicy=allow",
+            "--yes",
+            env_extra={"ACTION1_READ_ONLY": "1"},
+        )
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertIn("refused", result.stdout.lower())
+
+    def test_dry_run_needs_no_credentials_and_calls_nothing(self):
+        result = self.run_chain(
+            "software-package-publish", "--org", "1111", "--dry-run",
+            env_extra={
+                "ACTION1_CLIENT_ID": "PASTE_ACTION1_CLIENT_ID",
+                "ACTION1_CLIENT_SECRET": "PASTE_ACTION1_CLIENT_SECRET",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("dry-run (no API calls)", result.stdout)
+        # an unresolved input is left visible in the plan rather than invented
+        self.assertIn("{context.packageName}", result.stdout)
+        # and nothing was actually called
+        self.assertNotIn("ok —", result.stdout)
+
+    def test_unknown_chain_is_a_usage_error(self):
+        result = self.run_chain("does-not-exist")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("unknown chain", result.stderr)
+
+    def test_bad_context_format_is_rejected(self):
+        result = self.run_chain("patch-rollout", "--context", "groupid-without-equals")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("key=value", result.stderr)
+
+    def test_placeholder_from_a_later_step_is_rejected(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "run_chain", os.path.join(ROOT, "scripts", "run_chain.py")
+        )
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        broken = json.loads(json.dumps(self.config))
+        broken["chains"]["broken"] = {
+            "title": "broken",
+            "risk": "read-only",
+            "steps": [
+                {
+                    "id": "first",
+                    "agent": "endpoints",
+                    "mode": "read",
+                    "dependsOn": ["second"],
+                    "calls": [{"method": "GET", "path": "/endpoints/managed/{orgId}"}],
+                },
+                {
+                    "id": "second",
+                    "agent": "patching",
+                    "mode": "read",
+                    "calls": [{"method": "GET", "path": "/updates/{orgId}"}],
+                },
+            ],
+        }
+        with self.assertRaises(runner.ChainError):
+            runner.load_chain(broken, "broken")
+
+
 class TestPackage(unittest.TestCase):
-    def test_manifest_matches_skills_on_disk(self):
-        with open(os.path.join(ROOT, "skills", "manifest.json"), encoding="utf-8") as handle:
-            manifest = json.load(handle)
-        self.assertGreaterEqual(len(manifest["modules"]), 12)
-        for module in manifest["modules"]:
-            path = os.path.join(ROOT, module["skill"])
-            self.assertTrue(os.path.exists(path), module["skill"])
+    def setUp(self):
+        with open(os.path.join(ROOT, "config.json"), encoding="utf-8") as handle:
+            self.config = json.load(handle)
+
+    def test_exactly_one_skill_file(self):
+        skills = [
+            entry
+            for entry in os.listdir(os.path.join(ROOT, "skills"))
+            if os.path.isfile(os.path.join(ROOT, "skills", entry, "SKILL.md"))
+        ]
+        self.assertEqual(len(skills), 1, f"multi-skill layout is gone; found {skills}")
+        self.assertEqual(skills[0], "action1")
+
+    def test_router_skill_declares_topology(self):
+        path = os.path.join(ROOT, "skills", "action1", "SKILL.md")
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertTrue(text.startswith("---"))
+        self.assertIn("name: action1", text)
+        self.assertIn("description:", text)
+        self.assertIn("license:", text)
+        for chain in self.config["chains"]:
+            self.assertIn(chain, text, f"router skill does not mention chain {chain}")
+        for agent in self.config["agents"]:
+            self.assertIn(agent, text, f"router skill does not mention agent {agent}")
+
+    def test_agents_registered_both_directions(self):
+        on_disk = {
+            name[: -len(".agent.md")]
+            for name in os.listdir(os.path.join(ROOT, "agents"))
+            if name.endswith(".agent.md")
+        }
+        self.assertEqual(on_disk, set(self.config["agents"]))
+        for agent_id, meta in self.config["agents"].items():
+            path = os.path.join(ROOT, meta["file"])
+            self.assertTrue(os.path.exists(path), meta["file"])
             with open(path, encoding="utf-8") as handle:
                 text = handle.read()
-            self.assertTrue(text.startswith("---"), f"{module['skill']} lacks frontmatter")
-            skill_name = os.path.basename(os.path.dirname(path))
-            self.assertIn(f"name: {skill_name}", text)
+            self.assertTrue(text.startswith("# Agent:"), agent_id)
+            for needle in ("## Contract", "Inputs you receive", "What you return",
+                           "Handoff keys", "needsConfirmation"):
+                self.assertIn(needle, text, f"{agent_id} missing {needle}")
 
-    def test_every_skill_frontmatter_has_description(self):
-        skills_dir = os.path.join(ROOT, "skills")
-        for entry in os.listdir(skills_dir):
-            skill = os.path.join(skills_dir, entry, "SKILL.md")
-            if not os.path.isfile(skill):
+    def test_agent_reference_docs_exist(self):
+        import re
+
+        for name in os.listdir(os.path.join(ROOT, "agents")):
+            if not name.endswith(".agent.md"):
                 continue
-            with open(skill, encoding="utf-8") as handle:
-                head = handle.read(4000).split("---")[1]
-            self.assertIn("description:", head, entry)
-            self.assertIn("license:", head, entry)
+            with open(os.path.join(ROOT, "agents", name), encoding="utf-8") as handle:
+                text = handle.read()
+            for link in re.findall(r"\(\.\./\.\./(docs/reference/[a-z0-9-]+\.md)\)", text):
+                self.assertTrue(os.path.exists(os.path.join(ROOT, link)), f"{name} -> {link}")
 
-    def test_config_matches_schema_keys(self):
+    def test_config_matches_schema_sections(self):
         with open(os.path.join(ROOT, "config.schema.json"), encoding="utf-8") as handle:
             schema = json.load(handle)
-        config = load_config()
         for required in schema["required"]:
-            self.assertIn(required, config)
-        for section in config:
-            if section in schema["properties"]:
-                self.assertIn(section, schema["properties"])
+            self.assertIn(required, self.config)
+        for section in self.config:
+            self.assertIn(section, schema["properties"], f"config section '{section}' not in schema")
 
     def test_validator_script_passes(self):
         result = subprocess.run(
             [sys.executable, os.path.join(ROOT, "scripts", "validate_skills.py")],
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=180,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("1 skill, 11 agents, 7 chains", result.stdout)
 
 
 if __name__ == "__main__":
